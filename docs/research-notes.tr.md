@@ -131,6 +131,16 @@ Yorum (kesin değil): dinleyicide hiçbir mesaj iki kez gelmedi (18/18 farklı).
 
 Sıradaki: `radio` süreci (pipe sunucusu, MIT `radio_link.h`) + Python test istemcisiyle AWDL karelerini pipe üzerinden görmek; sonra `awdld`.
 
+## Hat sunucusu sonucu (2026-12-01 gece): BAŞARILI
+`serve.ps1`: kart kanal 6'da dinleyici olarak ayakta, `\.\pipe\winawdl-radio` hattında winawdl'nin `radio_link.h` protokolüyle sunuldu; Python test istemcisi bağlandı.
+- HELLO (sürüm 3, kanal 6, 20 MHz) alındı; yaklaşık 940 paket / 8 sn iletildi
+- Hat üzerinden `SET_ADDRESS` (MAC bağlamı MODIFY çalıştı) ve 20 probe request `TX` ile gönderildi: **bize adresli 19 cevap, hiçbirinde retry biti yok** (önceki deneyde %50). ACK'in çalıştığına ikinci ipucu
+- `SET_BSSID_FILTER` (AWDL hücresi 00:25:00:ff:94:73): süzgeçten 64 paket geçti, 63'ü AWDL
+- 40 sn'de 475 AWDL action frame duyuldu (iPhone AirDrop ekranı açıkken)
+- İstemci ayrılıp sunucu yeniden istemci beklemeye döndü, sorun yok
+
+Açık: AWDL karelerinin sonunda 4 baytlık sağlama toplamı (FCS) olup olmadığı. İlk testin TLV ayrıştırıcısı 81 karenin hepsinde "artık bayt var" dedi; büyük olasılıkla FCS var (`IN_CRC32` süzgeç biti). İstemci iki varsayımı ayrı sayacak şekilde düzeltildi.
+
 ## Önerilen aşamalar (her biri bağımsız bir karar noktası)
 0. Hazırlık: bu PC'de Kernel DMA Protection / Secure Boot / "Lock pages in memory" durumu.
 1. Register proxy: AX201'in register'ını okumak (kimlik/hardware revision).

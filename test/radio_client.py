@@ -48,18 +48,31 @@ def probe_request(source, seq, channel):
     return radiotap + header + body
 
 
-def awdl_tail(frame):
-    """For an AWDL action frame: bytes left over after its TLV list."""
+def tlvs_end_exactly(body):
+    """True if the AWDL TLV list (after the 16-byte header) ends at len(body)."""
+    at = 16
+    while at < len(body):
+        if at + 3 > len(body):
+            return False
+        length = struct.unpack_from("<H", body, at + 1)[0]
+        at += 3 + length
+        if at > len(body):
+            return False
+    return at == len(body)
+
+
+def awdl_checksum(frame):
+    """For an AWDL action frame: 'plain' if its TLV list ends with the frame,
+    'minus4' if it does so after dropping 4 bytes (a trailing checksum),
+    'neither' otherwise; None if it is not an AWDL action frame."""
     body = frame[24:]
     if len(body) < 16 or body[:5] != b"\x7f\x00\x17\xf2\x08":
         return None
-    at = 16
-    while at + 3 <= len(body):
-        length = struct.unpack_from("<H", body, at + 1)[0]
-        if at + 3 + length > len(body):
-            return -1
-        at += 3 + length
-    return len(body) - at
+    if tlvs_end_exactly(body):
+        return "plain"
+    if tlvs_end_exactly(body[:-4]):
+        return "minus4"
+    return "neither"
 
 
 class Tally:
@@ -83,10 +96,10 @@ class Tally:
         kind = (frame[0] >> 2) & 3
         self.types[kind] = self.types.get(kind, 0) + 1
         if kind == 0 and frame[0] >> 4 == 13:
-            tail = awdl_tail(frame)
-            if tail is not None:
+            verdict = awdl_checksum(frame)
+            if verdict is not None:
                 self.awdl += 1
-                self.tails[tail] = self.tails.get(tail, 0) + 1
+                self.tails[verdict] = self.tails.get(verdict, 0) + 1
         if kind != 1 and len(frame) >= 24 and frame[4:10] == mine:
             self.to_me += 1
             if frame[1] & 0x08:
@@ -116,9 +129,10 @@ def main():
     print("duyulan paket %d (yonetim %d, kontrol %d, veri %d), en guclu %d dBm"
           % (everything.frames, everything.types[0], everything.types[1],
              everything.types[2], everything.strongest))
-    print("AWDL paketi %d; TLV listesinden artan bayt sayilari: %s" %
-          (everything.awdl, everything.tails or "-"))
-    print("  (0 = saglama toplami yok, 4 = sonunda saglama toplami var)")
+    print("AWDL paketi %d; bicimler: %s" % (everything.awdl,
+                                         everything.tails or "-"))
+    print("  (plain = sonunda saglama toplami yok, minus4 = son 4 bayt "
+          "saglama toplami)")
 
     print("--- adres degistir, boru uzerinden 20 arama paketi gonder ---")
     send(pipe, SET_ADDRESS, MY_ADDRESS)
