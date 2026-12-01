@@ -39,6 +39,22 @@ if ($Boot) {
     $python = Join-Path $env:LOCALAPPDATA 'Programs\Python\Python313\python.exe'
     if (-not (Test-Path $python)) { $python = (Get-Command python).Source }
     if ($AirDrop -and -not (Test-Path "$airdropDir\receiver.py")) { throw "AirDrop katmani yok: $airdropDir" }
+    if ($Send) {
+        # Windows refuses to advertise while the Bluetooth radio is off; find
+        # out now, with Wi-Fi still up.
+        [void][Windows.Devices.Radios.Radio, Windows.System.Devices, ContentType = WindowsRuntime]
+        Add-Type -AssemblyName System.Runtime.WindowsRuntime
+        $asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+            $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and
+            $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
+        $task = $asTask.MakeGenericMethod([System.Collections.Generic.IReadOnlyList[Windows.Devices.Radios.Radio]]).Invoke(
+            $null, @([Windows.Devices.Radios.Radio]::GetRadiosAsync()))
+        [void]$task.Wait(5000)
+        $bluetooth = $task.Result | Where-Object { $_.Kind -eq 'Bluetooth' } | Select-Object -First 1
+        if (-not $bluetooth -or "$($bluetooth.State)" -ne 'On') {
+            throw 'Bluetooth KAPALI: Ayarlar > Bluetooth ve cihazlar > Bluetooth acin, sonra yeniden deneyin (hicbir sey degistirilmedi).'
+        }
+    }
     $expected = '8F1B9BB98739A402D8414B7855B2C42256550EDE329D06947D0F431F538DDE77'
     if (-not (Test-Path "$out\fwboot.exe")) { throw 'Eksik: fwboot.exe (once build.ps1)' }
     if (-not (Test-Path $firmware)) { throw 'Firmware yok (once fetch-firmware.ps1)' }
