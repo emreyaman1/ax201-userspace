@@ -1,0 +1,60 @@
+[Version]
+Signature   = "$Windows NT$"
+Class       = System
+ClassGuid   = {4d36e97d-e325-11ce-bfc1-08002be10318}
+Provider    = %Provider%
+CatalogFile = axprobe.cat
+DriverVer   =
+PnpLockdown = 1
+
+[Manufacturer]
+%Provider% = Models,NT$ARCH$.10.0...17134
+
+[Models.NT$ARCH$.10.0...17134]
+%DeviceName% = AxProbe, PCI\VEN_8086&DEV_43F0
+
+[SourceDisksNames]
+1 = %DiskName%
+
+[SourceDisksFiles]
+axprobe.dll = 1
+
+[DestinationDirs]
+DriverFiles = 13
+
+[AxProbe.NT]
+Include   = WUDFRD.inf
+Needs     = WUDFRD.NT
+CopyFiles = DriverFiles
+
+[DriverFiles]
+axprobe.dll
+
+[AxProbe.NT.HW]
+Include = WUDFRD.inf
+Needs   = WUDFRD.NT.HW
+AddReg = AxProbe.Security
+
+[AxProbe.Security]
+; Only SYSTEM and administrators may open the device.
+HKR,,Security,,"D:P(A;;GA;;;SY)(A;;GA;;;BA)"
+
+[AxProbe.NT.Services]
+Include = WUDFRD.inf
+Needs   = WUDFRD.NT.Services
+
+[AxProbe.NT.Wdf]
+UmdfService              = axprobe, axprobe_Install
+UmdfServiceOrder         = axprobe
+UmdfDirectHardwareAccess = AllowDirectHardwareAccess
+UmdfRegisterAccessMode   = RegisterAccessUsingSystemCall
+UmdfKernelModeClientPolicy = RejectKernelModeClients
+
+[axprobe_Install]
+UmdfLibraryVersion = $UMDFVERSION$
+ServiceBinary      = %13%\axprobe.dll
+
+[Strings]
+Provider   = "axprobe project"
+DeviceName = "AX201 register probe (axprobe)"
+DiskName   = "axprobe disk"

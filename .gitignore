@@ -1,0 +1,15 @@
+# Intel firmware is fetched by fetch-firmware.ps1, not committed.
+firmware/
+*.ucode
+
+# Test transcripts contain the user and machine name.
+sonuc*.txt
+
+# Build output (normally outside the tree, in %USERPROFILE%\axprobe-build).
+*.obj
+*.exe
+*.dll
+*.pdb
+*.cat
+*.cer
+x64/

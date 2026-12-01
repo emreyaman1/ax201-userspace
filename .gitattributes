@@ -1,0 +1,7 @@
+* text=auto
+*.ps1     text eol=crlf
+*.inx     text eol=crlf
+*.vcxproj text eol=crlf
+*.c       text
+*.h       text
+*.md      text

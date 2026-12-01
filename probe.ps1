@@ -1,0 +1,114 @@
+# Step 1: temporarily give the AX201 to the axprobe driver, read its
+# identification registers, then restore Intel's driver. Run build.ps1 first.
+# With -Boot (step 2) it loads Intel's firmware into the chip instead.
+# Messages are Turkish (ASCII, so Windows PowerShell 5.1 prints them right).
+param([switch]$Boot)
+$ErrorActionPreference = 'Stop'
+$admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+    ).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $admin) {
+    Start-Process powershell.exe -Verb RunAs -ArgumentList `
+        "-NoProfile -NoExit -ExecutionPolicy Bypass -File `"$PSCommandPath`" $(if ($Boot) { '-Boot' })"
+    return
+}
+
+$hardware = 'PCI\VEN_8086&DEV_43F0'
+$subject = 'CN=axprobe local test'
+$out = Join-Path $env:USERPROFILE 'axprobe-build'
+$signed = Join-Path $out 'signed'
+$kit = "${env:ProgramFiles(x86)}\Windows Kits\10"
+$signtool = "$kit\bin\10.0.26100.0\x64\signtool.exe"
+$inf2cat = "$kit\bin\10.0.26100.0\x86\Inf2Cat.exe"
+$devcon = "$kit\Tools\10.0.26100.0\x64\devcon.exe"
+
+foreach ($f in "$out\package\axprobe.dll", "$out\axread.exe", $signtool, $inf2cat, $devcon) {
+    if (-not (Test-Path $f)) { throw "Eksik dosya: $f (once build.ps1 calistirin)" }
+}
+$card = Get-PnpDevice -PresentOnly |
+    Where-Object { $_.InstanceId -like "$hardware*" } | Select-Object -First 1
+if (-not $card) { throw 'Intel AX201 karti bulunamadi.' }
+
+$log = "$PSScriptRoot\sonuc.txt"
+$firmware = "$PSScriptRoot\firmware\iwlwifi-QuZ-a0-hr-b0-77.ucode"
+if ($Boot) {
+    $log = "$PSScriptRoot\sonuc-yukleme.txt"
+    $expected = '8F1B9BB98739A402D8414B7855B2C42256550EDE329D06947D0F431F538DDE77'
+    if (-not (Test-Path "$out\fwboot.exe")) { throw 'Eksik: fwboot.exe (once build.ps1)' }
+    if (-not (Test-Path $firmware)) { throw 'Firmware yok (once fetch-firmware.ps1)' }
+    if ((Get-FileHash $firmware -Algorithm SHA256).Hash -ne $expected) {
+        throw "Firmware dosyasi beklenen dosya degil: $firmware"
+    }
+    # Fail here, with Wi-Fi still up, if the memory cannot be had.
+    & "$out\memtest.exe" | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'Bellek testi basarisiz, kurulum yapilmadi.' }
+}
+
+Write-Host 'Bu deneme sunlari yapar:'
+Write-Host ' 1. Gecici bir sertifika olusturup bilgisayarin guvenilen listesine ekler.'
+Write-Host ' 2. Wi-Fi kartini deneme surucusune verir (Wi-Fi yaklasik 1 dakika KAPANIR).'
+if ($Boot) {
+    Write-Host ' 3. Intel firmware dosyasini karta yukler ve "calisiyorum" cevabini bekler.'
+    Write-Host '    Kart bu sirada bilgisayarin bellegine yazar. Hata olursa mavi ekran ya da'
+    Write-Host '    donma olabilir; o durumda yeniden baslatip restore.ps1 calistirin.'
+} else {
+    Write-Host ' 3. Karttan 4 kimlik degeri okur. Karta hicbir sey yazmaz.'
+}
+Write-Host ' 4. Surucuyu ve sertifikayi silip Wi-Fi karti Intel surucusune geri verir.'
+Write-Host 'Calisirken pencereyi KAPATMAYIN. Acik islerinizi kaydedin.'
+if ((Read-Host 'Devam edilsin mi? (E/H)') -notin 'E', 'e') { return }
+
+Start-Transcript -Path $log -Force | Out-Null
+try {
+    $before = (Get-PnpDeviceProperty -InstanceId $card.InstanceId `
+        -KeyName DEVPKEY_Device_DriverInfPath).Data
+    Write-Host "Kart: $($card.InstanceId)"
+    Write-Host "Mevcut surucu dosyasi: $before"
+
+    if (Test-Path $signed) { Remove-Item $signed -Recurse -Force }
+    New-Item -ItemType Directory -Force $signed | Out-Null
+    Copy-Item "$out\package\*" $signed
+
+    $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject $subject `
+        -CertStoreLocation Cert:\LocalMachine\My -KeyExportPolicy NonExportable `
+        -NotAfter (Get-Date).AddDays(1)
+    Export-Certificate -Cert $cert -FilePath "$out\axprobe.cer" | Out-Null
+    foreach ($store in 'Root', 'TrustedPublisher') {
+        Import-Certificate -FilePath "$out\axprobe.cer" `
+            -CertStoreLocation "Cert:\LocalMachine\$store" | Out-Null
+    }
+
+    & $signtool sign /q /fd sha256 /sm /s My /sha1 $cert.Thumbprint "$signed\axprobe.dll"
+    if ($LASTEXITCODE -ne 0) { throw 'DLL imzalanamadi.' }
+    & $inf2cat "/driver:$signed" /os:10_RS4_X64 /uselocaltime
+    if ($LASTEXITCODE -ne 0) { throw 'Katalog olusturulamadi.' }
+    & $signtool sign /q /fd sha256 /sm /s My /sha1 $cert.Thumbprint "$signed\axprobe.cat"
+    if ($LASTEXITCODE -ne 0) { throw 'Katalog imzalanamadi.' }
+    # Nothing else can be signed with this certificate from here on.
+    Remove-Item "Cert:\LocalMachine\My\$($cert.Thumbprint)" -DeleteKey
+
+    Write-Host '--- Surucu kuruluyor (Wi-Fi simdi kapanacak) ---'
+    $ErrorActionPreference = 'Continue'
+    & $devcon update "$signed\axprobe.inf" $hardware
+    Write-Host "devcon cikis kodu: $LASTEXITCODE (0 tamam, 1 yeniden baslatma ister, 2 hata)"
+    Start-Sleep -Seconds 3
+
+    foreach ($key in 'DEVPKEY_Device_DriverInfPath', 'DEVPKEY_Device_ProblemCode',
+                     'DEVPKEY_Device_ProblemStatus') {
+        $value = (Get-PnpDeviceProperty -InstanceId $card.InstanceId -KeyName $key).Data
+        Write-Host "$key = $value"
+    }
+    if ($Boot) {
+        Write-Host '--- Firmware yukleme ---'
+        & "$out\fwboot.exe" $firmware | Out-Host
+    } else {
+        Write-Host '--- Karttan okuma ---'
+        & "$out\axread.exe" | Out-Host
+    }
+}
+catch {
+    Write-Host "HATA: $($_.Exception.Message)"
+}
+finally {
+    & "$PSScriptRoot\restore.ps1"
+    Stop-Transcript | Out-Null
+}

@@ -1,0 +1,73 @@
+# Intel AX201 üzerinde Windows'ta AirDrop: sürücü araştırması
+
+Tarih: 2026-11-21 (ilk araştırma). 1. ve 2. aşama 2026-12-01 tarihinde denendi, sonuçları aşağıda.
+
+## Hedef makine (ölçüldü)
+- Wi-Fi: Intel AX201 160MHz, PCI `VEN_8086 DEV_43F0 SUBSYS_00748086`, Intel sürücü 24.70.0.3, firmware D4.79
+- `netsh wlan show wirelesscapabilities`: Network monitor mode, Promiscuous, IBSS: **Not supported**; Action Frame, Wi-Fi Direct: Supported
+- Ayrıca: kablolu Ethernet (Realtek) var, yani Wi-Fi'ı radyoya verince internet kesilmez.
+
+## Sonuç: Stok sürücüyle imkansız
+AWDL, ham 802.11 kare gönderip almayı ve belirli zaman dilimlerinde belirli kanalda bulunmayı ister. Intel'in Windows sürücüsü bunu uygulamaya açmıyor (Intel destek forumu da bunu söylüyor).
+
+## Örnek: winawdl (Realtek RTL8852CE)
+Kernel sürücüsü yazmadan yapmışlar:
+1. Küçük bir UMDF "register proxy" sürücüsü: kartın PCI register'larına uygulamadan erişim.
+2. DMA belleği uygulama tarafında AWE (Address Windowing Extensions) ile ayrılıyor.
+3. Kartı süren kod "devourer" (Realtek için userspace sürücü, GPL-2.0).
+4. Üstünde OWL'dan türeme AWDL katmanı + Python AirDrop katmanı + Wintun sanal ağ kartı.
+Kernel DMA Protection açıkken bile firmware yükleme çalışmış.
+
+## Intel AX201 için eksik parça
+devourer'ın Intel karşılığı yok. Yazılması gereken: Intel "gen2" PCIe taşıma katmanı (context info, firmware yükleme, komut/TX/RX kuyrukları), firmware komutları (ALIVE, PHY/MAC context, kanal, monitor/sniffer, TX komutu), AWDL için ACK'leri firmware'e yaptırma yolu.
+
+## Referans kaynaklar (okunabilir, açık)
+- Linux `iwlwifi` (GPL-2.0, çok büyük, tek doğruluk kaynağı)
+- OpenBSD `iwx` (BSD lisans, çok daha küçük; AX200/AX201 destekliyor, monitor mode var; AX201 için test edilmemiş notu var)
+- Intel firmware: kapalı ama dağıtımı serbest (linux-firmware)
+- Owly: AX201'in Linux'ta çalıştığını gösteriyor, AMA yalnız "exclusive" modda: Wi-Fi kapalı, sadece kanal 6 (2.4 GHz), 2.4 MB fotoğraf 10-17 sn.
+
+## Riskler
+1. Firmware kapalı: monitor/enjeksiyon davranışı Linux'ta bile güvenilmez (AX200/201/210 enjeksiyon hata raporları var).
+2. Owly'nin AX201 çözümü ad-hoc (IBSS) hücresi ile ACK vermek; Windows'ta bunu komutlarla bizim kurmamız gerekir.
+3. Hız düşük olacak (kanal 6).
+4. Sürücü imzası: proxy sürücü için yerel test sertifikası + güvenilir kök ekleme; kullanıcı yapmalı.
+5. Hatalı DMA = bellek bozulması / mavi ekran riski.
+6. Tek makine, tek kart: test için sadece bu PC.
+
+## Aşama 1 sonucu (2026-12-01): BAŞARILI
+`axprobe/` (UMDF 2, yalnız okuma) kuruldu, okudu, geri alındı. Intel sürücüsü (oem196.inf) geri geldi, deneme sertifikası kalmadı.
+
+| Register | Değer |
+|---|---|
+| HW_IF_CONFIG (0x000) | 0x00880000 |
+| GP_CNTRL (0x024) | 0x0c040000 |
+| HW_REV (0x028) | 0x00000351 |
+| HW_RF_ID (0x09c) | 0x0010a100 |
+
+Yorum (iwlwifi bilgisine dayanan, kaynaktan henüz doğrulanmadı): MAC tipi 0x35 = QuZ, RF tipi 0x10A = HR; beklenen firmware ailesi `QuZ-a0-hr-b0`.
+
+Not: Claude uygulaması AppData altına yazılanları özel klasöre yönlendiriyor; derleme çıktısı `%USERPROFILE%\axprobe-build`.
+
+## Aşama 2 sonucu (2026-12-01): BAŞARILI, ilk gerçek denemede
+`axprobe/boot.ps1`: Intel firmware'i (`QuZ-a0-hr-b0-77`, core74::3cda2a2c) kullanıcı modundan yüklendi.
+- 66 ms: ALIVE kesme biti (CSR_INT bit 0) maske 0 iken göründü
+- 112 ms: ALIVE mesajı, durum 0xCAFE; ardından kod 0xb1 bildirimi
+- Durdurma: DMA durdu; Intel sürücüsü (oem196.inf) geri geldi; sertifika kalmadı
+
+Öğrenilenler:
+- Ön koşul: "Sayfaları bellekte kilitle" hakkı `Administrators` grubunda (kullanıcı elle ekledi; istenirse `secpol.msc`den kaldırılır).
+- `AllocateUserPhysicalPages2` + `NONPAGED_LARGE`: sayaç 2 MB blok cinsinden, dizi girdisi bloğun ilk 4 KB çerçevesi. Eşleme: düz `MEM_PHYSICAL` bölgesi + 512 ardışık çerçeve.
+- Kernel/HVCI ayarı değiştirmeden DMA çalıştı.
+- WDK 26100: 64 bit MSBuild gerekli; derleme yolu kısa ve AppData dışında olmalı.
+
+Referans: OpenBSD `iwx` (yükleyici bundan uyarlandı; dosya başında atıf var).
+
+## Önerilen aşamalar (her biri bağımsız bir karar noktası)
+0. Hazırlık: bu PC'de Kernel DMA Protection / Secure Boot / "Lock pages in memory" durumu.
+1. Register proxy: AX201'in register'ını okumak (kimlik/hardware revision).
+2. Firmware'i DMA ile yükleyip "ALIVE" cevabını almak. **En büyük risk noktası; burada başarısız olursa dururuz.**
+3. Monitor modda kare alma.
+4. Kare gönderme + ACK.
+5. winawdl'nin AWDL/AirDrop katmanını bağlamak (lisans notu: GPL parçalar).
+6. GitHub'da paylaşım.
