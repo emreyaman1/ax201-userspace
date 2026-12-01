@@ -63,6 +63,19 @@ Not: paketlenmiş (MSIX) uygulamalardan AppData altına yazılanlar özel bir kl
 
 Referans: OpenBSD `iwx` (yükleyici bundan uyarlandı; dosya başında atıf var).
 
+## Komut kuyruğu sonucu (2026-12-01 akşamı): BAŞARILI
+`boot.ps1`: ALIVE sonrası komut kuyruğu 0 üzerinden:
+- `INIT_EXTENDED_CFG` (grup 0x02, kod 0x03) ve `NVM_ACCESS_COMPLETE` (0x0c/0x00) cevaplandı
+- `INIT_COMPLETE` bildirimi (kod 0x04) geldi
+- `NVM_GET_INFO` (0x0c/0x02): 468 bayt; NVM sürümü 0x1230, anten maskeleri TX 0x3 / RX 0x3, 2.4 ve 5 GHz, n/ac/ax
+- Tüm akış kart başlatıldıktan sonra yaklaşık 235 ms
+
+Öğrenilenler:
+- 2 MB blok bulunamayabiliyor (hata 1450, ~24 saatlik açık kalmada art arda). Çözüm: yalnız 1 blok kullanmak, alım tamponlarını 4 KB sayfalardan yapmak, belleği sürücü kurulumundan **önce** alıp tutmak.
+- Hızlı Başlangıç ile "Kapat" gerçek yeniden başlatma değil (Kernel-Boot olay 27, tür 0x1).
+
+Sıradaki: PHY/MAC bağlamı komutlarıyla monitor (sniffer) modda kare almak.
+
 ## Önerilen aşamalar (her biri bağımsız bir karar noktası)
 0. Hazırlık: bu PC'de Kernel DMA Protection / Secure Boot / "Lock pages in memory" durumu.
 1. Register proxy: AX201'in register'ını okumak (kimlik/hardware revision).

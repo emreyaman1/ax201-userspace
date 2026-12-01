@@ -152,7 +152,8 @@ int main(void)
         mapped = MapAndCheck(frames[0]);
         FreeUserPhysicalPages(GetCurrentProcess(), &count, frames);
     }
-    if (count >= 4 && aligned >= 4 && mapped) {
+    /* fwboot needs one block. */
+    if (count >= 1 && aligned >= 1 && mapped) {
         printf("SONUC: BASARILI\n");
         return 0;
     }

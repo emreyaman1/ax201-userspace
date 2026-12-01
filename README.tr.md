@@ -13,11 +13,12 @@ araştırma kodu.
 |---|---|---|
 | 1 | Çipin kimlik bilgilerini okumak | Çalışıyor |
 | 2 | Çipin iç yazılımını yükleyip "çalışıyorum" cevabı almak | Çalışıyor |
-| 3 | Havadaki mesajları dinlemek | Başlanmadı |
-| 4 | Mesaj göndermek | Başlanmadı |
-| 5 | iPhone ile konuşmak (AWDL ve AirDrop) | Başlanmadı |
+| 3 | Çipin iç yazılımına komut gönderip cevap almak | Çalışıyor |
+| 4 | Havadaki mesajları dinlemek | Başlanmadı |
+| 5 | Mesaj göndermek | Başlanmadı |
+| 6 | iPhone ile konuşmak (AWDL ve AirDrop) | Başlanmadı |
 
-3–5. adımların bu çipte hiç çalışmaması da mümkün.
+4–6. adımların bu çipte hiç çalışmaması da mümkün.
 
 Yalnızca **tek** bir bilgisayarda denendi (2026-12-01).
 

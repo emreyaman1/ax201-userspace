@@ -15,27 +15,32 @@ is early research code.
 |---|---|---|
 | 1 | Read the card's identification registers | Works |
 | 2 | DMA memory from user mode; boot Intel's firmware and get its ALIVE message | Works |
-| 3 | Receive 802.11 frames in monitor mode | Not started |
-| 4 | Transmit frames and acknowledge | Not started |
-| 5 | AWDL and AirDrop | Not started |
+| 3 | Send commands to the firmware and read its replies | Works |
+| 4 | Receive 802.11 frames in monitor mode | Not started |
+| 5 | Transmit frames and acknowledge | Not started |
+| 6 | AWDL and AirDrop | Not started |
 
-It may turn out that steps 3 to 5 cannot be made to work on this card.
+It may turn out that steps 4 to 6 cannot be made to work on this card.
 [Owly](https://github.com/t4t5/owly) reports that on Linux the AX201 can do
 AWDL only with Wi-Fi taken down, and slowly.
 
-Tested on **one** machine, once per step: Intel AX201 `8086:43F0` (subsystem
-`8086:0074`, `HW_REV 0x351`, `RF_ID 0x0010a100`), 64-bit Windows 11 build
-26300 with memory integrity on, 2026-12-01.
+Tested on **one** machine, one successful run per step: Intel AX201
+`8086:43F0` (subsystem `8086:0074`, `HW_REV 0x351`, `RF_ID 0x0010a100`), 64-bit
+Windows 11 build 26300 with memory integrity on, 2026-12-01.
 
-Output of the first firmware boot (messages are in Turkish):
+Output of a run through step 3, shortened (messages are in Turkish):
 
 ```text
 Firmware: release/core74::3cda2a2c (LMAC 14, UMAC 15, sayfalama 20, phy 0x00330018)
 HW_REV 0x00000351 -> 0x354, RF_ID 0x0010a100
-66 ms: alim tamponlari bildiriliyor (ALIVE kesmesi geldi)
-  mesaj: tampon 0, kod 0x01, grup 0x00, 152 bayt
-  mesaj: tampon 0, kod 0xb1, grup 0x00, 28 bayt
-112 ms: ALIVE mesaji, durum 0xcafe
+52 ms: alim tamponlari bildiriliyor (ALIVE kesmesi geldi)
+127 ms: ALIVE mesaji, durum 0xcafe
+143 ms: INIT_EXTENDED_CFG cevaplandi (4 bayt)
+144 ms: NVM_ACCESS_COMPLETE cevaplandi (0 bayt)
+219 ms: INIT_COMPLETE geldi
+235 ms: NVM_GET_INFO cevaplandi (468 bayt)
+Kart bilgisi: NVM surumu 0x1230, verici anten maskesi 0x3, alici anten maskesi 0x3
+Destek: 2.4GHz var, 5GHz var, 802.11n var, ac var, ax var
 DMA durdu: evet
 SONUC: BASARILI
 ```
@@ -46,11 +51,16 @@ SONUC: BASARILI
   of Intel's. It maps the card's register window and forwards register reads and
   writes. When the controlling program's handle closes, also because it crashed,
   the driver stops the card's DMA and resets it.
-* DMA memory is allocated by the program itself with
-  `AllocateUserPhysicalPages2` (locked 2 MiB blocks with known physical
-  addresses).
-* `src/fwboot.c`: builds the boot "context information", hands the firmware
-  sections to the card and waits for ALIVE.
+* DMA memory is allocated by the program itself: one locked 2 MiB block
+  (`AllocateUserPhysicalPages2`) for everything that must be physically
+  contiguous, and one ordinary locked page per receive buffer.
+* `src/fwboot.c`: takes that memory, has the driver installed, builds the boot
+  "context information", hands the firmware sections to the card, waits for
+  ALIVE and then sends commands through command queue 0.
+
+A free 2 MiB block is not always there on a machine that has been up for a long
+time. `fwboot` waits up to a minute and gives up before touching Wi-Fi.
+Restarting Windows (not "Shut down" with Fast Startup) is the likely cure.
 
 The idea of a register proxy plus user-mode DMA comes from
 [winawdl](https://github.com/raph559/winawdl), which does AirDrop on a Realtek
@@ -128,7 +138,7 @@ Step 1, read registers:
 powershell -ExecutionPolicy Bypass -File .\probe.ps1
 ```
 
-Step 2, boot the firmware:
+Steps 2 and 3, boot the firmware and exchange the first commands:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\boot.ps1
@@ -140,8 +150,9 @@ Give the card back to Intel's driver if something went wrong:
 powershell -ExecutionPolicy Bypass -File .\restore.ps1
 ```
 
-`fwboot.exe <firmware> --dry` builds the boot memory without touching hardware,
-and `fwinfo.exe <firmware>` lists the firmware sections.
+`fwboot.exe <firmware> --dry` builds the boot memory in ordinary memory and
+`--memory` (elevated) in the real locked memory, both without touching hardware.
+`fwinfo.exe <firmware>` lists the firmware sections.
 
 ## License
 
