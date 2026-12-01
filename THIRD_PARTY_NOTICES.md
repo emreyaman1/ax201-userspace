@@ -175,6 +175,8 @@ The notices of the files used follow, as they appear there.
 The approach (a UMDF register proxy plus user-mode DMA memory from
 `AllocateUserPhysicalPages2`) comes from https://github.com/raph559/winawdl, and
 `src/memtest.c` follows what its `probes/awe_probe.c` measured.
+`src/radio_link.h` is copied unchanged from its `radio/radio_link.h` (SPDX: MIT),
+the wire protocol between a radio program and the AWDL daemon.
 
 ```text
 MIT License

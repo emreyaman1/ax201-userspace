@@ -12,6 +12,8 @@
  * usage: fwboot <firmware file> [--dry | --memory | --install <command...>]
  *   --dry builds everything in ordinary memory and touches no hardware.
  *   --memory does the same with the real locked memory (needs the privilege).
+ *   --serve-install <channel> <seconds> <command...>: like --install, then
+ *   serves the card over a named pipe for that long (0 = until Ctrl-C).
  *   --install secures the memory first, then runs the command that binds the
  *   axprobe driver to the card, then boots.
  *
@@ -631,7 +633,7 @@ static BOOL BuildBootMemory(const FW_IMAGE *fw, BOOT *boot, USHORT mac_id)
     boot->command_data = DmaAlloc((size_t)COMMAND_SLOTS * COMMAND_SLOT_BYTES);
     boot->tx_ring = DmaAlloc((size_t)TX_RING_COUNT * TFD_BYTES);
     boot->tx_bytes = DmaAlloc(4096);
-    boot->tx_data = DmaAlloc((size_t)TX_RING_COUNT * 256);
+    boot->tx_data = DmaAlloc((size_t)TX_DATA_SLOTS * TX_SLOT_BYTES);
     if (!boot->tx_ring.view || !boot->tx_bytes.view || !boot->tx_data.view) {
         return FALSE;
     }
@@ -783,9 +785,12 @@ static void ReadBuffer(const UCHAR *buffer, ULONG index)
         }
         /* The firmware's report on a frame we sent. */
         if (code == 0x1c && qid != 0 && qid == g_tx.queue &&
-            idx == (g_tx.index & 0xff) && length >= 8 + 42) {
-            g_tx.status = p[8 + 40];
-            g_tx.answered = TRUE;
+            length >= 8 + 42) {
+            g_tx.completed++;
+            if (idx == (g_tx.index & 0xff)) {
+                g_tx.status = p[8 + 40];
+                g_tx.answered = TRUE;
+            }
         }
         /* A response carries the queue and index of its command; the top
          * bit of the queue marks unsolicited notifications. */
@@ -1047,6 +1052,7 @@ static HANDLE OpenProbe(void)
 }
 
 #include "ackstudy.h"
+#include "serve.h"
 
 static int Fail(const char *why)
 {
@@ -1096,6 +1102,8 @@ int main(int argc, char **argv)
     ULONG raw_rev, rf_id, hw_rev;
     BOOL measured;
     BOOL memory_only;
+    BOOL serve = FALSE;
+    int serve_channel = 6, serve_seconds = 0, install_from = 0;
 
     setvbuf(stdout, NULL, _IONBF, 0);
     if (argc < 2) {
@@ -1132,7 +1140,15 @@ int main(int argc, char **argv)
     }
 
     if (argc > 3 && strcmp(argv[2], "--install") == 0) {
-        if (!RunInstaller(argc - 3, argv + 3)) {
+        install_from = 3;
+    } else if (argc > 5 && strcmp(argv[2], "--serve-install") == 0) {
+        serve = TRUE;
+        serve_channel = atoi(argv[3]);
+        serve_seconds = atoi(argv[4]);
+        install_from = 5;
+    }
+    if (install_from > 0) {
+        if (!RunInstaller(argc - install_from, argv + install_from)) {
             FreeBlocks();
             return Fail("Surucu kurulamadi.");
         }
@@ -1161,7 +1177,20 @@ int main(int argc, char **argv)
                                                          : "KAPALI");
 
     SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
-    measured = AckStudy(&fw, &boot, hw_rev, raw_rev);
+    if (serve) {
+        BOOL stopped_ok;
+        ULONG stopped = 0;
+        DWORD got = 0;
+
+        measured = ServeRadio(&fw, &boot, hw_rev, raw_rev, serve_channel,
+                              serve_seconds);
+        stopped_ok = DeviceIoControl(g_device, IOCTL_AXPROBE_STOP, NULL, 0,
+                                     &stopped, sizeof(stopped), &got, NULL);
+        printf("DMA durdu: %s\n",
+               stopped_ok && stopped ? "evet" : "onay gelmedi, sifirlandi");
+    } else {
+        measured = AckStudy(&fw, &boot, hw_rev, raw_rev);
+    }
 
     /* Closing the handle stops the chip once more, whatever happened above. */
     CloseHandle(g_device);

@@ -22,15 +22,50 @@ static const INTERFACE_MODE *g_mode;
 static int g_channel = 1;
 
 /* A locally administered address: the card's own is never read. */
-static const UCHAR g_own_address[6] = { 0x02, 0x00, 0x00, 0x00, 0x00, 0x01 };
+static UCHAR g_own_address[6] = { 0x02, 0x00, 0x00, 0x00, 0x00, 0x01 };
 
 /* The transmit queue and the firmware's reports about it. */
+#define TX_QUEUE_SIZE_CODE   5     /* log2(256) - 3 */
+#define TX_SLOT_BYTES        2048
+#define TX_DATA_SLOTS        64    /* frames being sent at once, at most */
+#define TX_BODY_AT           128   /* where a slot keeps the frame body */
+#define TX_MAX_BODY          (TX_SLOT_BYTES - TX_BODY_AT)
+
 static struct {
     ULONG queue, next, index, rate;
     BOOL answered;
     ULONG status, last_status;
     ULONG succeeded, failed, silent;
+    ULONG sent, completed;
 } g_tx;
+
+/* Where received frames go besides being counted; NULL for nowhere. */
+static void (*g_frame_sink)(const UCHAR *frame, ULONG length, int dbm,
+                            BOOL padded);
+
+/* Length of the 802.11 header of a data or management frame, or 0. */
+static ULONG FrameHeaderLength(const UCHAR *f, ULONG n)
+{
+    ULONG type, header = 24;
+
+    if (n < 24) {
+        return 0;
+    }
+    type = (f[0] >> 2) & 3;
+    if (type == 1 || type == 3) {
+        return 0;
+    }
+    if ((f[1] & 3) == 3) {
+        header += 6;                       /* a fourth address */
+    }
+    if (type == 2 && (f[0] & 0x80)) {
+        header += 2;                       /* quality of service */
+    }
+    if ((f[1] & 0x80) && (type == 0 || (f[0] & 0x80))) {
+        header += 4;                       /* high throughput control */
+    }
+    return header <= n ? header : 0;
+}
 
 #define GROUP_LONG          0x01       /* where the old commands live now */
 #define GROUP_SYSTEM        0x02
@@ -203,5 +238,9 @@ static void HandleFrame(const UCHAR *p, ULONG size)
     }
     if (type != 1 && length >= 16) {
         NoteSender(frame + 10);
+    }
+    if (g_frame_sink != NULL) {
+        g_frame_sink(frame, length, p[32] ? -(int)p[32] : -110,
+                     (p[3] & 0x20) != 0);
     }
 }

@@ -29,6 +29,8 @@ typedef struct {
     ULONG answers, repeated, messages;
 } MODE_RESULT;
 
+
+
 static BOOL ProbeRound(const BOOT *boot, const FW_IMAGE *fw)
 {
     static const int channels[2] = { 11, 1 };
@@ -63,18 +65,14 @@ static BOOL ProbeRound(const BOOT *boot, const FW_IMAGE *fw)
     return TRUE;
 }
 
-/* Boots the card from scratch, measures one kind of interface and stops it. */
-static BOOL RunMode(const FW_IMAGE *fw, BOOT *boot, ULONG hw_rev,
-                    ULONG raw_rev, MODE_RESULT *result)
+/* Starts the card from scratch up to a transmit queue, tuned to a channel. */
+static BOOL BringUp(const FW_IMAGE *fw, BOOT *boot, ULONG hw_rev,
+                    ULONG raw_rev, int channel)
 {
-    ULONG stopped = 0;
-    DWORD got = 0;
-    BOOL ok;
-
     g_current_block = 0;
     g_used = 0;
     g_command_next = 0;
-    g_channel = 11;
+    g_channel = channel;
     memset(g_block[0].view, 0, BLOCK_BYTES);
     memset(g_pages_view, 0, (size_t)RX_RING_COUNT * RX_BUFFER_BYTES);
     memset(&g_heard, 0, sizeof(g_heard));
@@ -83,10 +81,21 @@ static BOOL RunMode(const FW_IMAGE *fw, BOOT *boot, ULONG hw_rev,
     if (!BuildBootMemory(fw, boot, (USHORT)raw_rev)) {
         return FALSE;
     }
-    ok = StartHardware() && KickFirmware(boot, hw_rev, fw->phy_config) &&
-         WaitForAlive(boot) && TalkToFirmware(boot) &&
-         ConfigureDevice(boot, fw) && StartListening(boot, fw) &&
-         EnableTransmitQueue(boot, fw) && ProbeRound(boot, fw);
+    return StartHardware() && KickFirmware(boot, hw_rev, fw->phy_config) &&
+           WaitForAlive(boot) && TalkToFirmware(boot) &&
+           ConfigureDevice(boot, fw) && StartListening(boot, fw) &&
+           EnableTransmitQueue(boot, fw);
+}
+
+/* Boots the card from scratch, measures one kind of interface and stops it. */
+static BOOL RunMode(const FW_IMAGE *fw, BOOT *boot, ULONG hw_rev,
+                    ULONG raw_rev, MODE_RESULT *result)
+{
+    ULONG stopped = 0;
+    DWORD got = 0;
+    BOOL ok;
+
+    ok = BringUp(fw, boot, hw_rev, raw_rev, 11) && ProbeRound(boot, fw);
     if (!ok) {
         PrintState("hata aninda", boot);
     }

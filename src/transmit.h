@@ -9,10 +9,6 @@
  */
 #pragma once
 
-#define TX_QUEUE_SIZE_CODE   5     /* log2(256) - 3 */
-#define TX_SLOT_BYTES        256
-#define TX_BODY_AT           64    /* where a slot keeps the frame body */
-
 /* Asks the firmware for a transmit queue for the listener's station. */
 static BOOL EnableTransmitQueue(const BOOT *boot, const FW_IMAGE *fw)
 {
@@ -70,62 +66,76 @@ static BOOL EnableTransmitQueue(const BOOT *boot, const FW_IMAGE *fw)
     return TRUE;
 }
 
-/* Puts one probe request on the queue and waits for the firmware's verdict. */
-static BOOL SendProbe(const BOOT *boot)
+/* The rate of an OFDM frame at 6 Mbit/s in the newer rate notation. */
+#define RATE_OFDM_6M    ((1u << 14) | (1u << 8) | 0u)
+
+/* Puts one 802.11 frame (without its checksum) on the queue. With `wait` it
+ * also waits for the firmware's verdict. FALSE if it could not be queued. */
+static BOOL SendFrame(const BOOT *boot, const UCHAR *frame, ULONG length,
+                      ULONG rate, BOOL wait)
 {
-    ULONG index = g_tx.next % TX_RING_COUNT;
-    UCHAR *slot = (UCHAR *)boot->tx_data.view + index * TX_SLOT_BYTES;
-    ULONG64 physical = boot->tx_data.physical +
-                       (ULONG64)index * TX_SLOT_BYTES;
-    UCHAR *frame_header = slot + 24;
-    UCHAR *body = slot + TX_BODY_AT;
-    const UCHAR rates[6] = { 1, 4, 0x82, 0x84, 0x8b, 0x96 };
-    USHORT body_length = 0;
-    USHORT total;
-    TFD *tfd = (TFD *)boot->tx_ring.view + index;
-    ULONG64 end;
+    ULONG header = FrameHeaderLength(frame, length);
+    ULONG pad, body_length, index, slot_index;
+    UCHAR *slot, *body;
+    ULONG64 physical, end;
+    TFD *tfd;
 
-    memset(slot, 0, TX_SLOT_BYTES);
-    body[body_length++] = 0;            /* network name: any */
-    body[body_length++] = 0;
-    memcpy(body + body_length, rates, sizeof(rates));
-    body_length += sizeof(rates);
-    body[body_length++] = 3;            /* channel */
-    body[body_length++] = 1;
-    body[body_length++] = (UCHAR)g_channel;
-    total = (USHORT)(24 + body_length);
+    if (header == 0 || length - header > TX_MAX_BODY) {
+        return FALSE;
+    }
+    /* Do not run ahead of the firmware: slots are reused after a while. */
+    end = Microseconds() + 200000;
+    while (g_tx.sent - g_tx.completed >= TX_DATA_SLOTS - 16) {
+        if (!Pump(boot) || Microseconds() > end) {
+            return FALSE;
+        }
+        Sleep(1);
+    }
+    pad = (4 - (header & 3)) & 3;       /* the first buffer is whole words */
+    body_length = length - header;
+    index = g_tx.next % TX_RING_COUNT;
+    slot_index = index % TX_DATA_SLOTS;
+    slot = (UCHAR *)boot->tx_data.view + slot_index * TX_SLOT_BYTES;
+    physical = boot->tx_data.physical + (ULONG64)slot_index * TX_SLOT_BYTES;
+    body = slot + TX_BODY_AT;
+    tfd = (TFD *)boot->tx_ring.view + index;
 
+    memset(slot, 0, TX_BODY_AT);
     slot[0] = 0x1c;                     /* TX command, short header */
     slot[2] = (UCHAR)index;
     slot[3] = (UCHAR)g_tx.queue;
-    *(USHORT *)(slot + 4) = total;
-    *(USHORT *)(slot + 6) = 12 << 8;    /* header length in 2-byte words */
+    *(USHORT *)(slot + 4) = (USHORT)length;
+    *(USHORT *)(slot + 6) = (USHORT)(((header / 2) & 0x1f) << 8 |
+                                     (pad ? (1u << 13) : 0));
     *(ULONG *)(slot + 8) = 1 | 2;       /* use this rate, no encryption */
-    *(ULONG *)(slot + 20) = g_tx.rate;
-
-    frame_header[0] = 0x40;             /* probe request */
-    memset(frame_header + 4, 0xff, 6);  /* to everyone */
-    memcpy(frame_header + 10, g_own_address, 6);
-    memset(frame_header + 16, 0xff, 6);
-    *(USHORT *)(frame_header + 22) = (USHORT)(index << 4);
+    *(ULONG *)(slot + 20) = rate;
+    memcpy(slot + 24, frame, header);
+    memcpy(body, frame + header, body_length);
 
     memset(tfd, 0, sizeof(*tfd));
-    tfd->buffer_count = 3;
     tfd->tb[0].length = FIRST_TB_BYTES;
     tfd->tb[0].address = physical;
-    tfd->tb[1].length = 4 + 20 + 24 - FIRST_TB_BYTES;
+    tfd->tb[1].length = (USHORT)(4 + 20 + header + pad - FIRST_TB_BYTES);
     tfd->tb[1].address = physical + FIRST_TB_BYTES;
-    tfd->tb[2].length = body_length;
-    tfd->tb[2].address = physical + TX_BODY_AT;
+    tfd->buffer_count = 2;
+    if (body_length > 0) {
+        tfd->tb[2].length = (USHORT)body_length;
+        tfd->tb[2].address = physical + TX_BODY_AT;
+        tfd->buffer_count = 3;
+    }
 
     /* Frame length in 4-byte words; the descriptor fits one 64-byte fetch. */
-    ((USHORT *)boot->tx_bytes.view)[index] = (USHORT)((total + 3) / 4);
+    ((USHORT *)boot->tx_bytes.view)[index] = (USHORT)((length + 3) / 4);
 
     g_tx.index = index;
     g_tx.answered = FALSE;
     g_tx.next = (g_tx.next + 1) % TX_RING_COUNT;
+    g_tx.sent++;
     MemoryBarrier();
     Wr(HBUS_TARG_WRPTR, (g_tx.queue << 16) | g_tx.next);
+    if (!wait) {
+        return TRUE;
+    }
 
     end = Microseconds() + 500000;
     while (!g_tx.answered) {
@@ -145,6 +155,28 @@ static BOOL SendProbe(const BOOT *boot)
         g_tx.failed++;
     }
     return TRUE;
+}
+
+/* A probe request, the "is any network here?" frame. */
+static BOOL SendProbe(const BOOT *boot)
+{
+    const UCHAR rates[6] = { 1, 4, 0x82, 0x84, 0x8b, 0x96 };
+    UCHAR frame[24 + 11] = { 0 };
+    ULONG body = 24;
+
+    frame[0] = 0x40;                    /* probe request */
+    memset(frame + 4, 0xff, 6);         /* to everyone */
+    memcpy(frame + 10, g_own_address, 6);
+    memset(frame + 16, 0xff, 6);
+    *(USHORT *)(frame + 22) = (USHORT)((g_tx.next % 4096) << 4);
+    frame[body++] = 0;                  /* network name: any */
+    frame[body++] = 0;
+    memcpy(frame + body, rates, sizeof(rates));
+    body += sizeof(rates);
+    frame[body++] = 3;                  /* channel */
+    frame[body++] = 1;
+    frame[body++] = (UCHAR)g_channel;
+    return SendFrame(boot, frame, sizeof(frame), g_tx.rate, TRUE);
 }
 
 static BOOL PumpFor(const BOOT *boot, ULONG milliseconds)

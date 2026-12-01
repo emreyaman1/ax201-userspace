@@ -110,11 +110,11 @@ static BOOL SendChannel(const BOOT *boot, const FW_IMAGE *fw, ULONG action,
     words[1] = action;
     if (FwHasCapability(fw, CAPA_ULTRA_HB_CHANNELS)) {
         words[2] = (ULONG)g_channel;
-        words[3] = 1;           /* 2.4 GHz band, 20 MHz, control position 0 */
+        words[3] = g_channel > 14 ? 0 : 1;  /* band; 20 MHz, position 0 */
         words[5] = rlc ? 0 : chain_info;
         length = 32;
     } else {
-        words[2] = 1 | ((ULONG)g_channel << 8);
+        words[2] = (g_channel > 14 ? 0 : 1) | ((ULONG)g_channel << 8);
         words[4] = rlc ? 0 : chain_info;
         length = 28;
     }
@@ -131,25 +131,13 @@ static BOOL SendChannel(const BOOT *boot, const FW_IMAGE *fw, ULONG action,
     return TRUE;
 }
 
-/* A "listener" interface on that channel, with the station the firmware wants
- * for it. */
-static BOOL StartListening(const BOOT *boot, const FW_IMAGE *fw)
+/* Adds the interface, or changes it (for instance its address). */
+static BOOL SendMacContext(const BOOT *boot, ULONG action)
 {
     MAC_CONTEXT mac;
-    ADD_STATION station;
-    ULONG binding[7] = { 0 };
-    int version = FwCommandVersion(fw, GROUP_LONG, 0x08);
-
-    if (version != 3 && version != 4) {
-        printf("Beklenmeyen PHY_CONTEXT surumu: %d\n", version);
-        return FALSE;
-    }
-    if (!SendChannel(boot, fw, CTXT_ADD, 1)) {
-        return FALSE;
-    }
 
     memset(&mac, 0, sizeof(mac));
-    mac.action = CTXT_ADD;
+    mac.action = action;
     mac.mac_type = g_mode->mac_type;
     memcpy(mac.node_address, g_own_address, 6);
     memset(mac.bssid, 0xff, 6);
@@ -177,8 +165,24 @@ static BOOL StartListening(const BOOT *boot, const FW_IMAGE *fw)
         mac.data[6] = 100;      /* DTIM interval */
         mac.data[8] = 10;       /* listen interval */
     }
-    if (!SendCommand(boot, "MAC_CONTEXT", GROUP_LONG, 0x28, &mac,
-                     sizeof(mac))) {
+    return SendCommand(boot, "MAC_CONTEXT", GROUP_LONG, 0x28, &mac,
+                       sizeof(mac));
+}
+
+/* A "listener" interface on that channel, with the station the firmware wants
+ * for it. */
+static BOOL StartListening(const BOOT *boot, const FW_IMAGE *fw)
+{
+    ADD_STATION station;
+    ULONG binding[7] = { 0 };
+    int version = FwCommandVersion(fw, GROUP_LONG, 0x08);
+
+    if (version != 3 && version != 4) {
+        printf("Beklenmeyen PHY_CONTEXT surumu: %d\n", version);
+        return FALSE;
+    }
+    if (!SendChannel(boot, fw, CTXT_ADD, 1) ||
+        !SendMacContext(boot, CTXT_ADD)) {
         return FALSE;
     }
 

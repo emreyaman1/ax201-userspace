@@ -2,13 +2,13 @@
 # identification registers, then restore Intel's driver. Run build.ps1 first.
 # With -Boot (step 2) it loads Intel's firmware into the chip instead.
 # Messages are Turkish (ASCII, so Windows PowerShell 5.1 prints them right).
-param([switch]$Boot)
+param([switch]$Boot, [switch]$Serve)
 $ErrorActionPreference = 'Stop'
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
     ).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $admin) {
     Start-Process powershell.exe -Verb RunAs -ArgumentList `
-        "-NoProfile -NoExit -ExecutionPolicy Bypass -File `"$PSCommandPath`" $(if ($Boot) { '-Boot' })"
+        "-NoProfile -NoExit -ExecutionPolicy Bypass -File `"$PSCommandPath`" $(if ($Boot) { '-Boot' }) $(if ($Serve) { '-Serve' })"
     return
 }
 
@@ -31,7 +31,7 @@ if (-not $card) { throw 'Intel AX201 karti bulunamadi.' }
 $log = "$PSScriptRoot\sonuc.txt"
 $firmware = "$PSScriptRoot\firmware\iwlwifi-QuZ-a0-hr-b0-77.ucode"
 if ($Boot) {
-    $log = "$PSScriptRoot\sonuc-yukleme.txt"
+    $log = if ($Serve) { "$PSScriptRoot\sonuc-hat.txt" } else { "$PSScriptRoot\sonuc-yukleme.txt" }
     $expected = '8F1B9BB98739A402D8414B7855B2C42256550EDE329D06947D0F431F538DDE77'
     if (-not (Test-Path "$out\fwboot.exe")) { throw 'Eksik: fwboot.exe (once build.ps1)' }
     if (-not (Test-Path $firmware)) { throw 'Firmware yok (once fetch-firmware.ps1)' }
@@ -43,7 +43,13 @@ if ($Boot) {
 Write-Host 'Bu deneme sunlari yapar:'
 Write-Host ' 1. Gecici bir sertifika olusturup bilgisayarin guvenilen listesine ekler.'
 Write-Host ' 2. Wi-Fi kartini deneme surucusune verir (Wi-Fi yaklasik 1 dakika KAPANIR).'
-if ($Boot) {
+if ($Boot -and $Serve) {
+    Write-Host ' 3. Intel firmware dosyasini karta yukler ve karti 6. kanalda bir "hat"'
+    Write-Host '    uzerinden sunar. Kucuk bir test programi hattan gelen paketleri sayar,'
+    Write-Host '    hat uzerinden 20 standart "ag arama" paketi gonderir. Yaklasik 45 sn.'
+    Write-Host '    IPUCU: Simdi iPhone''da bir fotograf secip Paylas > AirDrop ekranini'
+    Write-Host '    acin ve deneme bitene kadar acik tutun (telefon bilgisayarin yaninda).'
+} elseif ($Boot) {
     Write-Host ' 3. Intel firmware dosyasini karta yukler, "calisiyorum" cevabini bekler'
     Write-Host '    ve komutlar gonderir. Bunu uc farkli ayarla uc kez tekrarlar; toplam 60'
     Write-Host '    standart "ag arama" paketi GONDERIR ve gelen cevaplarin kacinin tekrar'
@@ -87,7 +93,20 @@ try {
     Remove-Item "Cert:\LocalMachine\My\$($cert.Thumbprint)" -DeleteKey
 
     $ErrorActionPreference = 'Continue'
-    if ($Boot) {
+    if ($Boot -and $Serve) {
+        # The card is served over a pipe; a small client tests the pipe.
+        $python = Join-Path $env:LOCALAPPDATA 'Programs\Python\Python313\python.exe'
+        if (-not (Test-Path $python)) { $python = (Get-Command python).Source }
+        $client = Start-Process -FilePath $python -PassThru -NoNewWindow `
+            -ArgumentList '-I', '-u', "`"$PSScriptRoot\test\radio_client.py`"" `
+            -RedirectStandardOutput "$out\client.txt" -RedirectStandardError "$out\client-err.txt"
+        Write-Host '--- Kart sunucusu ---'
+        & "$out\fwboot.exe" $firmware --serve-install 6 45 $devcon update "$signed\axprobe.inf" `
+            $hardware | Out-Host
+        if (-not $client.WaitForExit(15000)) { $client.Kill() }
+        Write-Host '--- Hat istemcisinin ciktisi ---'
+        Get-Content "$out\client.txt", "$out\client-err.txt" | Out-Host
+    } elseif ($Boot) {
         # fwboot takes its memory first, then installs the driver itself, so
         # Wi-Fi stays up if the memory cannot be had.
         Write-Host '--- Firmware yukleme ---'
