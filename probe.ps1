@@ -2,13 +2,13 @@
 # identification registers, then restore Intel's driver. Run build.ps1 first.
 # With -Boot (step 2) it loads Intel's firmware into the chip instead.
 # Messages are Turkish (ASCII, so Windows PowerShell 5.1 prints them right).
-param([switch]$Boot, [switch]$Serve, [switch]$Awdl)
+param([switch]$Boot, [switch]$Serve, [switch]$Awdl, [switch]$AirDrop)
 $ErrorActionPreference = 'Stop'
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
     ).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $admin) {
     Start-Process powershell.exe -Verb RunAs -ArgumentList `
-        "-NoProfile -NoExit -ExecutionPolicy Bypass -File `"$PSCommandPath`" $(if ($Boot) { '-Boot' }) $(if ($Serve) { '-Serve' }) $(if ($Awdl) { '-Awdl' })"
+        "-NoProfile -NoExit -ExecutionPolicy Bypass -File `"$PSCommandPath`" $(if ($Boot) { '-Boot' }) $(if ($Serve) { '-Serve' }) $(if ($Awdl) { '-Awdl' }) $(if ($AirDrop) { '-AirDrop' })"
     return
 }
 
@@ -31,9 +31,14 @@ if (-not $card) { throw 'Intel AX201 karti bulunamadi.' }
 $log = "$PSScriptRoot\sonuc.txt"
 $firmware = "$PSScriptRoot\firmware\iwlwifi-QuZ-a0-hr-b0-77.ucode"
 if ($Boot) {
-    $log = if ($Awdl) { "$PSScriptRoot\sonuc-awdl.txt" } elseif ($Serve) { "$PSScriptRoot\sonuc-hat.txt" } else { "$PSScriptRoot\sonuc-yukleme.txt" }
+    $log = if ($AirDrop) { "$PSScriptRoot\sonuc-airdrop.txt" } elseif ($Awdl) { "$PSScriptRoot\sonuc-awdl.txt" } elseif ($Serve) { "$PSScriptRoot\sonuc-hat.txt" } else { "$PSScriptRoot\sonuc-yukleme.txt" }
     $awdld = Join-Path $env:USERPROFILE 'awdl-build\winawdl\build\awdl\awdld.exe'
     if ($Awdl -and -not (Test-Path $awdld)) { throw "awdld yok: $awdld" }
+    $airdropDir = Join-Path $env:USERPROFILE 'awdl-build\winawdl\airdrop'
+    $received = Join-Path $env:USERPROFILE 'AirDropAlinan'
+    $python = Join-Path $env:LOCALAPPDATA 'Programs\Python\Python313\python.exe'
+    if (-not (Test-Path $python)) { $python = (Get-Command python).Source }
+    if ($AirDrop -and -not (Test-Path "$airdropDir\receiver.py")) { throw "AirDrop katmani yok: $airdropDir" }
     $expected = '8F1B9BB98739A402D8414B7855B2C42256550EDE329D06947D0F431F538DDE77'
     if (-not (Test-Path "$out\fwboot.exe")) { throw 'Eksik: fwboot.exe (once build.ps1)' }
     if (-not (Test-Path $firmware)) { throw 'Firmware yok (once fetch-firmware.ps1)' }
@@ -45,7 +50,17 @@ if ($Boot) {
 Write-Host 'Bu deneme sunlari yapar:'
 Write-Host ' 1. Gecici bir sertifika olusturup bilgisayarin guvenilen listesine ekler.'
 Write-Host ' 2. Wi-Fi kartini deneme surucusune verir (Wi-Fi yaklasik 1 dakika KAPANIR).'
-if ($Boot -and $Awdl) {
+if ($Boot -and $AirDrop) {
+    Write-Host ' 3. Karti 6. kanalda hazir AWDL programina sunar, bilgisayara gecici bir'
+    Write-Host '    SANAL AG KARTI (awdl0, WireGuard''in imzali Wintun surucusu) ekler ve iki'
+    Write-Host '    GUVENLIK DUVARI kurali acar (yalnizca yerel AirDrop agindan gelen'
+    Write-Host '    baglantilara). Sonra AirDrop ALICISINI baslatir: ONAY SORMAZ, gelen'
+    Write-Host '    dosyalari otomatik kabul eder ve su klasore koyar, hicbirini acmaz:'
+    Write-Host "    $received"
+    Write-Host '    Yaklasik 4 dakika. Bitince sanal kart, surucu ve kurallar KALDIRILIR.'
+    Write-Host '    iPhone: Ayarlar > Genel > AirDrop > "10 Dakika Boyunca Herkes".'
+    Write-Host '    Hazir yazinca bir fotograf secip Paylas > AirDrop ile bu bilgisayari secin.'
+} elseif ($Boot -and $Awdl) {
     Write-Host ' 3. Intel firmware dosyasini karta yukler ve karti 6. kanalda hat uzerinden'
     Write-Host '    hazir AWDL programina (awdld, winawdl projesinden) sunar. Program'
     Write-Host '    iPhone ile AWDL eslesmesini dener; sanal ag karti ACILMAZ, hicbir sey'
@@ -102,7 +117,28 @@ try {
     Remove-Item "Cert:\LocalMachine\My\$($cert.Thumbprint)" -DeleteKey
 
     $ErrorActionPreference = 'Continue'
-    if ($Boot -and $Awdl) {
+    if ($Boot -and $AirDrop) {
+        # AWDL daemon with its virtual adapter, plus winawdl's AirDrop receiver.
+        New-Item -ItemType Directory -Force $received | Out-Null
+        & "$env:USERPROFILE\awdl-build\winawdl\scripts\airdrop-firewall.ps1" | Out-Host
+        $daemon = Start-Process -FilePath $awdld -PassThru -NoNewWindow `
+            -ArgumentList '-c', '6', '-r', '-v' `
+            -RedirectStandardOutput "$out\awdld.txt" -RedirectStandardError "$out\awdld-err.txt"
+        $receiver = Start-Process -FilePath $python -PassThru -NoNewWindow `
+            -ArgumentList '-I', '-u', "`"$airdropDir\receiver.py`"", '--outdir', "`"$received`"", '--name', 'AX201-Test', '--redact' `
+            -RedirectStandardOutput "$out\airdrop.txt" -RedirectStandardError "$out\airdrop-err.txt"
+        Write-Host '--- Kart sunucusu (hazir yazinca iPhone ile gonderin) ---'
+        & "$out\fwboot.exe" $firmware --serve-install 6 240 $devcon update "$signed\axprobe.inf" `
+            $hardware | Out-Host
+        if (-not $receiver.WaitForExit(3000)) { $receiver.Kill() }
+        if (-not $daemon.WaitForExit(15000)) { $daemon.Kill() }
+        Write-Host '--- AirDrop alicisinin ciktisi (son satirlar) ---'
+        Get-Content "$out\airdrop.txt", "$out\airdrop-err.txt" | Select-Object -Last 60 | Out-Host
+        Write-Host '--- AWDL programinin ciktisi (son satirlar) ---'
+        Get-Content "$out\awdld.txt", "$out\awdld-err.txt" | Select-Object -Last 25 | Out-Host
+        $files = @(Get-ChildItem $received -Recurse -File -ErrorAction SilentlyContinue)
+        Write-Host ("Alinan dosya sayisi: {0}, toplam {1} KB" -f $files.Count, [int](($files | Measure-Object Length -Sum).Sum / 1KB))
+    } elseif ($Boot -and $Awdl) {
         # The card is served over a pipe to winawdl's AWDL daemon, with no
         # virtual adapter (-n) and device addresses hidden in its log (-r).
         $daemon = Start-Process -FilePath $awdld -PassThru -NoNewWindow `
@@ -152,6 +188,13 @@ catch {
     Write-Host "HATA: $($_.Exception.Message)"
 }
 finally {
+    if ($AirDrop) {
+        # Leave the system as it was: firewall rules and Wintun go again.
+        & "$env:USERPROFILE\awdl-build\winawdl\scripts\airdrop-firewall.ps1" -Remove | Out-Host
+        Get-WindowsDriver -Online | Where-Object { $_.OriginalFileName -like '*wintun*' } |
+            ForEach-Object { pnputil.exe /delete-driver $_.Driver /uninstall /force | Out-Host }
+        Write-Host ("Kalan awdl0 karti: {0}" -f @(Get-NetAdapter -Name awdl0 -ErrorAction SilentlyContinue).Count)
+    }
     & "$PSScriptRoot\restore.ps1"
     Stop-Transcript | Out-Null
 }
