@@ -99,6 +99,25 @@ Açık sorular: beacon neredeyse hiç sayılmıyor; kanal 1'de 3 sn içinde yaln
 
 Sıradaki: (a) gelen unicast karelere donanımın ACK vermesi, (b) AWDL senkronizasyonu ve kanal dizisi (OWL, GPL-3.0; winawdl üst katmanları bir seçenek), (c) IPv6 için sanal ağ kartı, (d) AirDrop (OpenDrop, GPL-3.0) ve BLE uyandırma.
 
+## 6. adım için inceleme: winawdl üst katmanları (2026-12-01 gece)
+İncelenen sürüm: raph559/winawdl `0db70315`.
+
+Mimari: `radio` süreci (GPL-2.0, Realtek) ile `awdld` (OWL tabanlı, GPL-3.0) ayrı süreçler; aralarında MIT lisanslı `radio/radio_link.h` pipe protokolü. 6 mesaj: HELLO, RX, TX, SET_CHANNEL, SET_BSSID_FILTER, SET_ADDRESS. AirDrop katmanı (Python, MIT) `awdl0` (Wintun) arayüzünü kullanıyor.
+
+Sonuç: AX201 için yalnız "radio" tarafını (pipe sunucusu) kendi programımızda yazarsak `awdld` ve AirDrop katmanı değiştirilmeden, **ayrı program** olarak kullanılabilir. Bu depoya yalnız `radio_link.h` (MIT bildirimiyle) ve gerekirse MIT lisanslı Python dosyaları kopyalanabilir; GPL dosyaları kopyalanmaz.
+
+Radyo tarafının gerekleri: HELLO (sürüm 3, kanal, genişlik); RX = 10 baytlık radiotap (bayraklar + sinyal) + kare; TX = istemcinin radiotap + FCS'siz kare; gelen unicast karelere **ACK** (zorunlu: referansta ACK'siz tekrar oranı %85, aktarımlar takılıyor); ~7 yeniden deneme. Block ack, hız merdiveni, toplulaştırma yalnız hız için. AWDL kanalı 6, 44 ya da 149.
+
+ACK için ipucu: Owly (Linux), Intel kartlarda ACK'i AWDL BSSID'li (00:25:00:ff:94:73) bir ad-hoc hücresiyle aldırıyor. Bizde karşılığı: listener yerine IBSS türü MAC bağlamı denemek (doğrulanmadı).
+
+Aşamalar:
+- 6a. ACK deneyi: bize adresli karelerde "retry" bayrağı oranını ölç (listener), sonra IBSS bağlamıyla tekrarla. En büyük risk.
+- 6b. Pipe sunucusu; doğrulama: `awdld` bağlanır ve iPhone'u eş olarak görür.
+- 6c. Wintun `awdl0` + güvenlik duvarı; AirDrop Python katmanı; BLE uyandırma.
+- 6d. Hız: block ack, hız seçimi, toplulaştırma.
+
+Gerekecek indirmeler (henüz yapılmadı): MinGW-w64 GCC ve CMake bağımlılıkları (`awdld` derlemesi), OWL kaynağı, Wintun, Python paketleri.
+
 ## Önerilen aşamalar (her biri bağımsız bir karar noktası)
 0. Hazırlık: bu PC'de Kernel DMA Protection / Secure Boot / "Lock pages in memory" durumu.
 1. Register proxy: AX201'in register'ını okumak (kimlik/hardware revision).
