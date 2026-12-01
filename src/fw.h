@@ -9,6 +9,10 @@
 #define FW_HEADER_BYTES      88
 #define FW_TLV_SEC_RT        19
 #define FW_TLV_PHY_SKU       23
+#define FW_TLV_API_FLAGS     29
+#define FW_TLV_CAPABILITIES  30
+#define FW_TLV_CMD_VERSIONS  48
+#define FW_FLAG_WORDS        8
 #define FW_SEPARATOR_CPU     0xFFFFCCCCu  /* between LMAC and UMAC */
 #define FW_SEPARATOR_PAGING  0xAAAABBBBu  /* before the paging sections */
 #define FW_MAX_SECTIONS      64
@@ -24,7 +28,10 @@ typedef struct {
     char version[65];
     FW_SECTION section[FW_MAX_SECTIONS];
     int count;
-    ULONG phy_config;    /* radio type, step and dash */
+    ULONG phy_config;    /* radio type, step, dash and antennas */
+    ULONG api[FW_FLAG_WORDS], capability[FW_FLAG_WORDS];
+    const UCHAR *versions;   /* entries: command, group, two version bytes */
+    int version_count;
     /* The sections come in this order, with a separator between groups. */
     int lmac_count, umac_count, paging_count;
 } FW_IMAGE;
@@ -44,6 +51,31 @@ static int FwGroupSize(const FW_IMAGE *fw, int start)
         n++;
     }
     return n;
+}
+
+static __inline int FwHasApi(const FW_IMAGE *fw, int bit)
+{
+    return (fw->api[bit / 32] >> (bit % 32)) & 1;
+}
+
+static __inline int FwHasCapability(const FW_IMAGE *fw, int bit)
+{
+    return (fw->capability[bit / 32] >> (bit % 32)) & 1;
+}
+
+/* The version of a command this firmware speaks, or -1 if it does not say. */
+static __inline int FwCommandVersion(const FW_IMAGE *fw, int group,
+                                     int command)
+{
+    int i;
+
+    for (i = 0; i < fw->version_count; i++) {
+        if (fw->versions[4 * i] == command &&
+            fw->versions[4 * i + 1] == group) {
+            return fw->versions[4 * i + 2];
+        }
+    }
+    return -1;
 }
 
 /* Returns NULL on success, otherwise what is wrong with the file. */
@@ -98,6 +130,19 @@ static const char *FwLoad(const char *path, FW_IMAGE *fw)
             s->length = length - 4;
         } else if (type == FW_TLV_PHY_SKU && length == 4) {
             fw->phy_config = FwLe32(fw->raw + at);
+        } else if ((type == FW_TLV_API_FLAGS || type == FW_TLV_CAPABILITIES) &&
+                   length == 8) {
+            ULONG word = FwLe32(fw->raw + at);
+
+            if (word < FW_FLAG_WORDS) {
+                ULONG *flags = type == FW_TLV_API_FLAGS ? fw->api
+                                                        : fw->capability;
+
+                flags[word] |= FwLe32(fw->raw + at + 4);
+            }
+        } else if (type == FW_TLV_CMD_VERSIONS) {
+            fw->versions = fw->raw + at;
+            fw->version_count = (int)(length / 4);
         }
         padded = ((size_t)length + 3) & ~(size_t)3;
         if (padded > (size_t)size - at) {

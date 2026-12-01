@@ -31,6 +31,13 @@ int main(int argc, char **argv)
         }
     }
     printf("total %lu bytes, largest %lu bytes\n", total, largest);
+    printf("command versions listed: %d; PHY_CONTEXT %d, RLC_CONFIG %d, "
+           "SCAN_CFG %d\n", fw.version_count, FwCommandVersion(&fw, 1, 0x08),
+           FwCommandVersion(&fw, 5, 0x08), FwCommandVersion(&fw, 1, 0x0c));
+    printf("capabilities: LAR %d, DQA %d, ultra-high band %d, CT-kill %d; "
+           "api: reduced scan %d\n", FwHasCapability(&fw, 1),
+           FwHasCapability(&fw, 12), FwHasCapability(&fw, 48),
+           FwHasCapability(&fw, 74), FwHasApi(&fw, 56));
     free(fw.raw);
     return 0;
 }

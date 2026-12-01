@@ -45,7 +45,10 @@ Write-Host ' 1. Gecici bir sertifika olusturup bilgisayarin guvenilen listesine 
 Write-Host ' 2. Wi-Fi kartini deneme surucusune verir (Wi-Fi yaklasik 1 dakika KAPANIR).'
 if ($Boot) {
     Write-Host ' 3. Intel firmware dosyasini karta yukler, "calisiyorum" cevabini bekler'
-    Write-Host '    ve ona ilk komutlari gonderir (kart bilgisi sorar).'
+    Write-Host '    ve komutlar gonderir. Sonra 15 saniye 6. kanali sadece DINLER'
+    Write-Host '    (hicbir paket gondermez; yalnizca sayilar yazilir).'
+    Write-Host '    IPUCU: Simdi iPhone''da bir fotograf secip Paylas > AirDrop ekranini'
+    Write-Host '    acin ve deneme bitene kadar acik tutun.'
     Write-Host '    Kart bu sirada bilgisayarin bellegine yazar. Hata olursa mavi ekran ya da'
     Write-Host '    donma olabilir; o durumda yeniden baslatip restore.ps1 calistirin.'
 } else {

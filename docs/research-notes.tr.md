@@ -76,6 +76,19 @@ Referans: OpenBSD `iwx` (yükleyici bundan uyarlandı; dosya başında atıf var
 
 Sıradaki: PHY/MAC bağlamı komutlarıyla monitor (sniffer) modda kare almak.
 
+## Dinleme (monitor) sonucu (2026-12-01 gece): BAŞARILI, ilk denemede
+Kanal 6, 15 saniye, yanında AirDrop paylaşım ekranı açık bir iPhone:
+- 3116 paket (179 bozuk): yönetim 262 (beacon 1, probe 48, action 207), kontrol 2211, veri 643
+- 13 farklı gönderici, en güçlü sinyal -21 dBm
+- **205 Apple AWDL action frame** (vendor 00:17:F2, tip 8)
+
+Komut sırası (OpenBSD iwx monitor yolu): TX_ANT, BT_CONFIG, SOC_CONFIGURATION, TEMP_REPORTING_THRESHOLDS, MCC_UPDATE, SCAN_CFG, BEACON_FILTERING, PHY_CONTEXT(ekle), RLC_CONFIG, MAC_CONTEXT(listener), BINDING, ADD_STA, PHY_CONTEXT(2 zincir), RLC_CONFIG.
+Firmware 77'de: PHY_CONTEXT v4, RLC_CONFIG v2, SCAN_CFG v5, ultra-high band yeteneği açık.
+
+Açık sorular: neden yalnız 1 beacon sayıldı; sık gelen `0xf5` (grup 0x05) bildirimi; AWDL paketlerinin hangi cihazdan geldiği doğrulanmadı.
+
+Sıradaki: TX kuyruğu (SCD_QUEUE_CONFIG) ve kare gönderme; AWDL için ACK ve zamanlama.
+
 ## Önerilen aşamalar (her biri bağımsız bir karar noktası)
 0. Hazırlık: bu PC'de Kernel DMA Protection / Secure Boot / "Lock pages in memory" durumu.
 1. Register proxy: AX201'in register'ını okumak (kimlik/hardware revision).

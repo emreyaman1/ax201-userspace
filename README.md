@@ -16,17 +16,32 @@ is early research code.
 | 1 | Read the card's identification registers | Works |
 | 2 | DMA memory from user mode; boot Intel's firmware and get its ALIVE message | Works |
 | 3 | Send commands to the firmware and read its replies | Works |
-| 4 | Receive 802.11 frames in monitor mode | Not started |
+| 4 | Receive 802.11 frames in monitor mode, including Apple's AWDL frames | Works |
 | 5 | Transmit frames and acknowledge | Not started |
 | 6 | AWDL and AirDrop | Not started |
 
-It may turn out that steps 4 to 6 cannot be made to work on this card.
+It may turn out that steps 5 and 6 cannot be made to work on this card.
 [Owly](https://github.com/t4t5/owly) reports that on Linux the AX201 can do
 AWDL only with Wi-Fi taken down, and slowly.
 
 Tested on **one** machine, one successful run per step: Intel AX201
 `8086:43F0` (subsystem `8086:0074`, `HW_REV 0x351`, `RF_ID 0x0010a100`), 64-bit
 Windows 11 build 26300 with memory integrity on, 2026-12-01.
+
+Step 4, first run: 15 seconds on channel 6 with an iPhone showing the AirDrop
+share sheet next to the PC.
+
+```text
+Duyulan paket: 3116 (bozuk: 179)
+  yonetim 262 (ag duyurusu 1, arama 48, eylem 207), kontrol 2211, veri 643
+  farkli gonderici: 13, en guclu sinyal: -21 dBm, kanal: 6
+  Apple AWDL paketi: 205
+```
+
+(heard: 3116 frames, 179 damaged; 262 management of which 1 beacon, 48 probe
+and 207 action frames; 2211 control; 643 data; 13 senders; 205 AWDL.) Only
+counts are printed, never network names or addresses. Why only one beacon was
+counted has not been looked into.
 
 Output of a run through step 3, shortened (messages are in Turkish):
 
@@ -57,6 +72,8 @@ SONUC: BASARILI
 * `src/fwboot.c`: takes that memory, has the driver installed, builds the boot
   "context information", hands the firmware sections to the card, waits for
   ALIVE and then sends commands through command queue 0.
+* `src/listen.h`, `src/radio.h`: tune to a channel, add a listener interface and
+  count the frames received. Nothing is transmitted on purpose.
 
 A free 2 MiB block is not always there on a machine that has been up for a long
 time. `fwboot` waits up to a minute and gives up before touching Wi-Fi.
@@ -138,7 +155,8 @@ Step 1, read registers:
 powershell -ExecutionPolicy Bypass -File .\probe.ps1
 ```
 
-Steps 2 and 3, boot the firmware and exchange the first commands:
+Steps 2 to 4, boot the firmware, send commands and listen for 15 seconds.
+Receiving radio traffic is regulated in some places; know your local rules.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\boot.ps1

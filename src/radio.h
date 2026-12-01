@@ -1,0 +1,153 @@
+/*
+ * Step 4: set the radio up as a passive listener on one channel and count what
+ * it hears. Included by fwboot.c. Command layouts and the order of the
+ * commands follow the OpenBSD iwx driver's monitor mode (if_iwx.c,
+ * if_iwxreg.h); see THIRD_PARTY_NOTICES.md.
+ *
+ * Only counts are printed: no network names and no addresses of other devices.
+ */
+#pragma once
+
+#define LISTEN_CHANNEL      6          /* 2.4 GHz; AWDL uses it too */
+#define LISTEN_SECONDS      15
+
+#define GROUP_LONG          0x01       /* where the old commands live now */
+#define GROUP_SYSTEM        0x02
+#define GROUP_PHY_OPS       0x04
+#define GROUP_DATA_PATH     0x05
+
+#define CAPA_LAR_SUPPORT            1
+#define CAPA_DQA_SUPPORT            12
+#define CAPA_LAR_MULTI_MCC          29
+#define CAPA_ULTRA_HB_CHANNELS      48
+#define CAPA_CT_KILL_BY_FW          74
+#define API_WIFI_MCC_UPDATE         9
+#define API_REDUCED_SCAN_CONFIG     56
+
+#define CTXT_ADD            1
+#define CTXT_MODIFY         2
+#define MONITOR_STA_ID      2
+#define MAC_TYPE_LISTENER   2
+/* promiscuous, control and management, group, CRC32, beacon, probe request */
+#define MONITOR_FILTER      (0x1 | 0x2 | 0x4 | 0x40 | 0x800 | 0x1000)
+
+#pragma pack(push, 1)
+typedef struct {
+    ULONG id_and_color, action, mac_type, tsf_id;
+    UCHAR node_address[6];
+    USHORT reserved1;
+    UCHAR bssid[6];
+    USHORT reserved2;
+    ULONG cck_rates, ofdm_rates, protection_flags, short_preamble, short_slot;
+    ULONG filter_flags, qos_flags;
+    struct {
+        USHORT cw_min, cw_max;
+        UCHAR aifsn, fifos;
+        USHORT txop;
+    } ac[5];
+    ULONG data[12];       /* depends on the type; for a station see below */
+} MAC_CONTEXT;
+
+typedef struct {
+    UCHAR add_modify, awake_acs;
+    USHORT tid_disable_tx;
+    ULONG mac_id_and_color;
+    UCHAR address[6];
+    USHORT reserved1;
+    UCHAR sta_id, modify_mask;
+    USHORT reserved2;
+    ULONG station_flags, station_flags_mask;
+    UCHAR add_ba_tid, remove_ba_tid;
+    USHORT add_ba_ssn, sleep_tx_count;
+    UCHAR sleep_state_flags, station_type;
+    USHORT assoc_id, beamform_flags;
+    ULONG queue_mask;
+    USHORT rx_ba_window;
+    UCHAR sp_length, uapsd_acs;
+} ADD_STATION;
+#pragma pack(pop)
+C_ASSERT(sizeof(MAC_CONTEXT) == 148);
+C_ASSERT(sizeof(ADD_STATION) == 48);
+
+/* ---- what we hear ----------------------------------------------------- */
+#define MAX_SENDERS 1024
+
+static struct {
+    ULONG frames, damaged, management, control, data;
+    ULONG beacons, probes, actions, awdl;
+    ULONG senders;
+    UCHAR sender[MAX_SENDERS][6];   /* only to count them; never printed */
+    int strongest_dbm;              /* 0 until something is heard */
+    int channel;
+} g_heard;
+
+static void NoteSender(const UCHAR *address)
+{
+    ULONG i;
+
+    for (i = 0; i < g_heard.senders; i++) {
+        if (memcmp(g_heard.sender[i], address, 6) == 0) {
+            return;
+        }
+    }
+    if (g_heard.senders < MAX_SENDERS) {
+        memcpy(g_heard.sender[g_heard.senders++], address, 6);
+    }
+}
+
+/* One received frame: a 48-byte description from the firmware, then the
+ * 802.11 frame itself. */
+static void HandleFrame(const UCHAR *p, ULONG size)
+{
+    /* vendor action frame, Apple's identifier, type AWDL */
+    static const UCHAR apple_awdl[5] = { 127, 0x00, 0x17, 0xf2, 0x08 };
+    const UCHAR *frame;
+    ULONG status, length, type, subtype;
+
+    if (size < 48 + 10) {
+        return;
+    }
+    status = FwLe32(p + 12);
+    length = p[0] | (p[1] << 8);
+    if ((status & 3) != 3) {          /* bad checksum or buffer overrun */
+        g_heard.damaged++;
+        return;
+    }
+    if (length < 10 || length > size - 48) {
+        return;
+    }
+    frame = p + 48;
+    type = (frame[0] >> 2) & 3;
+    subtype = frame[0] >> 4;
+    g_heard.frames++;
+    g_heard.channel = p[34];
+    if (p[32] != 0 && (g_heard.strongest_dbm == 0 ||
+                       -(int)p[32] > g_heard.strongest_dbm)) {
+        g_heard.strongest_dbm = -(int)p[32];
+    }
+    if (type == 0) {
+        g_heard.management++;
+        if (subtype == 8) {
+            g_heard.beacons++;
+        } else if (subtype == 4 || subtype == 5) {
+            g_heard.probes++;
+        } else if (subtype == 13) {
+            /* The firmware may insert 2 padding bytes after the header. */
+            ULONG body = 24 + ((frame[1] & 0x80) ? 4 : 0) +
+                         ((p[3] & 0x20) ? 2 : 0);
+
+            g_heard.actions++;
+            if (length >= body + 5 &&
+                memcmp(frame + body, apple_awdl, 5) == 0) {
+                g_heard.awdl++;
+            }
+        }
+    } else if (type == 1) {
+        g_heard.control++;
+    } else {
+        g_heard.data++;
+    }
+    if (type != 1 && length >= 16) {
+        NoteSender(frame + 10);
+    }
+}

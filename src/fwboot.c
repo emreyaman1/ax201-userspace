@@ -23,6 +23,7 @@
 #include <initguid.h>
 #include "axprobe.h"
 #include "fw.h"
+#include "radio.h"
 
 /* ---- registers -------------------------------------------------------- */
 #define CSR_INT_COALESCING        0x004
@@ -116,7 +117,7 @@ C_ASSERT(sizeof(CONTEXT_INFO) == 1792);
 /* A transmit descriptor lists the pieces of memory making up one command. */
 #define TFD_BUFFERS         25
 #define FIRST_TB_BYTES      20
-#define COMMAND_SLOTS       16
+#define COMMAND_SLOTS       32
 #define COMMAND_SLOT_BYTES  1024
 
 #pragma pack(push, 1)
@@ -708,6 +709,12 @@ static BOOL KickFirmware(const BOOT *boot, ULONG hw_rev, ULONG phy)
     return !g_io_failed;
 }
 
+/* What the card told us about its radio. */
+static struct {
+    ULONG tx_antennas, rx_antennas;
+    BOOL lar;            /* the firmware manages the regulatory domain */
+} g_radio;
+
 /* ---- messages from the firmware --------------------------------------- */
 #define MESSAGES_PRINTED 60
 
@@ -746,7 +753,9 @@ static void ReadBuffer(const UCHAR *buffer, ULONG index)
             length > RX_BUFFER_BYTES - offset) {
             break;
         }
-        if (g_rx.printed++ < MESSAGES_PRINTED) {
+        if (code == 0xc1 && group <= 1) {
+            HandleFrame(p + 8, length - 8);
+        } else if (code != 0xc0 && g_rx.printed++ < MESSAGES_PRINTED) {
             printf("  %lu ms: mesaj, tampon %lu, kod 0x%02lx, grup 0x%02lx, "
                    "sira %lu, kuyruk 0x%02lx, %lu bayt\n", Elapsed(), index,
                    code, group, idx, qid, length);
@@ -868,8 +877,9 @@ static BOOL WaitForAlive(const BOOT *boot)
 /* ---- commands to the firmware ----------------------------------------- */
 
 /* Puts one command on queue 0, rings the doorbell and waits for the reply. */
-static BOOL SendCommand(const BOOT *boot, const char *name, UCHAR group,
-                        UCHAR opcode, const void *payload, USHORT length)
+static BOOL SendCommandVersion(const BOOT *boot, const char *name,
+                               UCHAR group, UCHAR opcode, UCHAR version,
+                               const void *payload, USHORT length)
 {
     static int next;
     int index = next;
@@ -895,6 +905,7 @@ static BOOL SendCommand(const BOOT *boot, const char *name, UCHAR group,
     header->index = (UCHAR)index;
     header->queue = 0;
     header->length = length;
+    header->version = version;
     memcpy(slot + sizeof(*header), payload, length);
 
     /* The first 20 bytes go in one transfer buffer, the rest in a second. */
@@ -931,6 +942,12 @@ static BOOL SendCommand(const BOOT *boot, const char *name, UCHAR group,
     return TRUE;
 }
 
+static BOOL SendCommand(const BOOT *boot, const char *name, UCHAR group,
+                        UCHAR opcode, const void *payload, USHORT length)
+{
+    return SendCommandVersion(boot, name, group, opcode, 0, payload, length);
+}
+
 /* The start-up conversation of the OpenBSD driver's init run, then a first
  * question: what the radio can do. */
 static BOOL TalkToFirmware(const BOOT *boot)
@@ -961,6 +978,9 @@ static BOOL TalkToFirmware(const BOOT *boot)
         return FALSE;
     }
     sku = FwLe32(r + 8);
+    g_radio.tx_antennas = FwLe32(r + 12);
+    g_radio.rx_antennas = FwLe32(r + 16);
+    g_radio.lar = g_rx.response_length >= 24 && FwLe32(r + 20) != 0;
     printf("Kart bilgisi: NVM surumu 0x%04x, verici anten maskesi 0x%lx, "
            "alici anten maskesi 0x%lx\n", r[4] | (r[5] << 8), FwLe32(r + 12),
            FwLe32(r + 16));
@@ -970,6 +990,8 @@ static BOOL TalkToFirmware(const BOOT *boot)
            (sku & 16) ? "var" : "yok");
     return TRUE;
 }
+
+#include "listen.h"
 
 static void PrintState(const char *when, const BOOT *boot)
 {
@@ -1056,6 +1078,7 @@ int main(int argc, char **argv)
     DWORD got = 0;
     BOOL alive = FALSE;
     BOOL talked = FALSE;
+    BOOL heard = FALSE;
     BOOL memory_only;
 
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -1132,7 +1155,12 @@ int main(int argc, char **argv)
             printf("--- komutlar ---\n");
             talked = TalkToFirmware(&boot);
         }
-        PrintState(talked ? "calisiyor" : "hata aninda", &boot);
+        if (talked) {
+            printf("--- dinleme hazirligi ---\n");
+            heard = ConfigureDevice(&boot, &fw) && StartListening(&boot, &fw) &&
+                    Listen(&boot);
+        }
+        PrintState(heard ? "calisiyor" : "hata aninda", &boot);
     }
 
     printf("--- kart durduruluyor ---\n");
@@ -1148,8 +1176,9 @@ int main(int argc, char **argv)
     FreeBlocks();
     SetThreadExecutionState(ES_CONTINUOUS);
 
-    printf("Firmware yukleme: %s, komutlar: %s\n",
-           alive ? "oldu" : "olmadi", talked ? "oldu" : "olmadi");
-    printf(talked ? "SONUC: BASARILI\n" : "SONUC: BASARISIZ\n");
-    return talked ? 0 : 1;
+    printf("Firmware yukleme: %s, komutlar: %s, dinleme: %s\n",
+           alive ? "oldu" : "olmadi", talked ? "oldu" : "olmadi",
+           heard ? "oldu" : "olmadi");
+    printf(heard ? "SONUC: BASARILI\n" : "SONUC: BASARISIZ\n");
+    return heard ? 0 : 1;
 }
