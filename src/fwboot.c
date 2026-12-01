@@ -1,6 +1,7 @@
 /*
- * fwboot: loads Intel's firmware into an AX201 (QuZ + HR) from user mode and
- * waits for its ALIVE message, then stops the chip again.
+ * fwboot: loads Intel's firmware into an AX201 (QuZ + HR) from user mode,
+ * waits for its ALIVE message, exchanges the first commands with it and stops
+ * the chip again.
  *
  * The boot sequence, structure layouts and register names follow the OpenBSD
  * iwx driver (sys/dev/pci/if_iwx.c, if_iwxreg.h):
@@ -8,8 +9,11 @@
  * 2017-2020 Stefan Sperling, 2007-2010 Damien Bergamini (ISC license), and
  * 2017-2019 Intel (dual BSD/GPLv2). Full notices: THIRD_PARTY_NOTICES.md.
  *
- * usage: fwboot <firmware file> [--dry]
+ * usage: fwboot <firmware file> [--dry | --memory | --install <command...>]
  *   --dry builds everything in ordinary memory and touches no hardware.
+ *   --memory does the same with the real locked memory (needs the privilege).
+ *   --install secures the memory first, then runs the command that binds the
+ *   axprobe driver to the card, then boots.
  *
  * Messages are Turkish in ASCII.
  */
@@ -36,6 +40,7 @@
 #define HBUS_PRPH_RADDR           0x448
 #define HBUS_PRPH_WDAT            0x44c
 #define HBUS_PRPH_RDAT            0x450
+#define HBUS_TARG_WRPTR           0x460   /* queue << 16 | next free slot */
 #define RFH_Q0_FRBDCB_WIDX_TRG    0x1c80
 
 #define IF_CONFIG_HAP_WAKE_L1A    0x00080000
@@ -108,8 +113,37 @@ typedef struct {
 #pragma pack(pop)
 C_ASSERT(sizeof(CONTEXT_INFO) == 1792);
 
+/* A transmit descriptor lists the pieces of memory making up one command. */
+#define TFD_BUFFERS         25
+#define FIRST_TB_BYTES      20
+#define COMMAND_SLOTS       16
+#define COMMAND_SLOT_BYTES  1024
+
+#pragma pack(push, 1)
+typedef struct {
+    USHORT buffer_count;
+    struct {
+        USHORT length;
+        ULONG64 address;
+    } tb[TFD_BUFFERS];
+    ULONG pad;
+} TFD;
+
+typedef struct {
+    UCHAR opcode, group, index, queue;
+    USHORT length;
+    UCHAR reserved, version;
+} COMMAND_HEADER;
+#pragma pack(pop)
+C_ASSERT(sizeof(TFD) == TFD_BYTES);
+C_ASSERT(sizeof(COMMAND_HEADER) == 8);
+
 /* ---- memory the chip can reach ---------------------------------------- */
-#define BLOCK_COUNT  4
+/* Everything that must be physically contiguous fits in one block. Large
+ * blocks can be scarce; the receive buffers need only be contiguous each by
+ * itself, so they are made of ordinary 4 KiB pages. */
+#define BLOCK_COUNT  1
+#define ALLOCATION_TRIES  600   /* a tenth of a second apart */
 #define BLOCK_BYTES  (2u * 1024 * 1024)
 #define BLOCK_PAGES  (BLOCK_BYTES / 4096)
 
@@ -126,6 +160,11 @@ typedef struct {
 static BLOCK g_block[BLOCK_COUNT];
 static ULONG_PTR g_frame[BLOCK_COUNT];
 static ULONG_PTR g_frame_count;
+/* RX_RING_COUNT pages for the receive buffers (checked below). */
+static ULONG_PTR g_page_frame[512];
+static ULONG_PTR g_page_count;
+static UCHAR *g_pages_view;
+C_ASSERT(RX_RING_COUNT == 512);
 static int g_current_block;
 static size_t g_used;
 static BOOL g_dry;
@@ -179,12 +218,29 @@ static BOOL AllocateBlocks(void)
     }
     large.Type = MemExtendedParameterAttributeFlags;
     large.ULong64 = MEM_EXTENDED_PARAMETER_NONPAGED_LARGE;
-    g_frame_count = BLOCK_COUNT;
-    if (!AllocateUserPhysicalPages2(GetCurrentProcess(), &g_frame_count,
-                                    g_frame, &large, 1) ||
-        g_frame_count != BLOCK_COUNT) {
-        printf("Bellek bloklari alinamadi, hata %lu\n", GetLastError());
+    /* Free contiguous memory comes and goes, so Windows may hand over fewer
+     * blocks than asked, or none for a moment: collect them over a while. */
+    for (b = 0; b < ALLOCATION_TRIES && g_frame_count < BLOCK_COUNT; b++) {
+        ULONG_PTR count = BLOCK_COUNT - g_frame_count;
+
+        if (AllocateUserPhysicalPages2(GetCurrentProcess(), &count,
+                                       g_frame + g_frame_count, &large, 1)) {
+            g_frame_count += count;
+        }
+        if (g_frame_count < BLOCK_COUNT) {
+            if (b % 50 == 49) {
+                printf("Bos bellek blogu bekleniyor (%d sn)\n", (b + 1) / 10);
+            }
+            Sleep(100);
+        }
+    }
+    if (g_frame_count != BLOCK_COUNT) {
+        printf("Bellek bloklari alinamadi: %llu/%d (son hata %lu)\n",
+               (unsigned long long)g_frame_count, BLOCK_COUNT, GetLastError());
         return FALSE;
+    }
+    if (b > 1) {
+        printf("Bellek %d denemede toplandi\n", b);
     }
     aligned.Alignment = BLOCK_BYTES;
     where.Type = MemExtendedParameterAddressRequirements;
@@ -207,10 +263,56 @@ static BOOL AllocateBlocks(void)
     return TRUE;
 }
 
+/* One ordinary locked page per receive buffer, mapped side by side. */
+static BOOL AllocateReceivePages(void)
+{
+    ULONG_PTR i;
+
+    if (g_dry) {
+        g_pages_view = (UCHAR *)VirtualAlloc(
+            NULL, (size_t)RX_RING_COUNT * RX_BUFFER_BYTES,
+            MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        for (i = 0; i < RX_RING_COUNT; i++) {
+            g_page_frame[i] = 0x200000 + 3 * i;
+        }
+        return g_pages_view != NULL;
+    }
+    g_page_count = RX_RING_COUNT;
+    if (!AllocateUserPhysicalPages(GetCurrentProcess(), &g_page_count,
+                                   g_page_frame) ||
+        g_page_count != RX_RING_COUNT) {
+        printf("Alim sayfalari alinamadi, hata %lu\n", GetLastError());
+        return FALSE;
+    }
+    g_pages_view = (UCHAR *)VirtualAlloc(
+        NULL, (size_t)RX_RING_COUNT * RX_BUFFER_BYTES,
+        MEM_RESERVE | MEM_PHYSICAL, PAGE_READWRITE);
+    if (g_pages_view == NULL ||
+        !MapUserPhysicalPages(g_pages_view, RX_RING_COUNT, g_page_frame)) {
+        printf("Alim sayfalari eslenemedi, hata %lu\n", GetLastError());
+        return FALSE;
+    }
+    memset(g_pages_view, 0, (size_t)RX_RING_COUNT * RX_BUFFER_BYTES);
+    return TRUE;
+}
+
 /* Only after the chip has been stopped. */
 static void FreeBlocks(void)
 {
     int b;
+
+    if (g_pages_view != NULL) {
+        if (!g_dry) {
+            MapUserPhysicalPages(g_pages_view, RX_RING_COUNT, NULL);
+        }
+        VirtualFree(g_pages_view, 0, MEM_RELEASE);
+        g_pages_view = NULL;
+    }
+    if (!g_dry && g_page_count != 0) {
+        FreeUserPhysicalPages(GetCurrentProcess(), &g_page_count,
+                              g_page_frame);
+        g_page_count = 0;
+    }
 
     for (b = 0; b < BLOCK_COUNT; b++) {
         if (g_block[b].view != NULL) {
@@ -481,6 +583,7 @@ static void ConfigureRadio(ULONG hw_rev, ULONG phy)
 /* ---- boot memory ------------------------------------------------------ */
 typedef struct {
     DMA context, rx_free, rx_used, rx_status, commands, rx_buffers;
+    DMA command_data;    /* the bytes of the commands we send */
 } BOOT;
 
 static void FillReceiveRing(const BOOT *boot)
@@ -490,8 +593,7 @@ static void FillReceiveRing(const BOOT *boot)
 
     for (i = 0; i < RX_RING_COUNT; i++) {
         /* Low 12 bits of an entry name the buffer. */
-        ring[i] = (boot->rx_buffers.physical +
-                   (ULONG64)i * RX_BUFFER_BYTES) | (ULONG64)i;
+        ring[i] = ((ULONG64)g_page_frame[i] * RX_BUFFER_BYTES) | (ULONG64)i;
     }
 }
 
@@ -516,17 +618,19 @@ static BOOL BuildBootMemory(const FW_IMAGE *fw, BOOT *boot, USHORT mac_id)
         fw->paging_count > MAX_DRAM_ENTRY) {
         return FALSE;
     }
-    boot->rx_buffers = DmaAlloc((size_t)RX_RING_COUNT * RX_BUFFER_BYTES);
+    boot->rx_buffers.view = g_pages_view;   /* physically scattered */
+    boot->rx_buffers.physical = 0;
     boot->context = DmaAlloc(sizeof(CONTEXT_INFO));
     boot->rx_free = DmaAlloc(RX_RING_COUNT * sizeof(ULONG64));
     boot->rx_used = DmaAlloc(RX_RING_COUNT * sizeof(ULONG));
     boot->rx_status = DmaAlloc(16);
     boot->commands = DmaAlloc((size_t)TX_RING_COUNT * TFD_BYTES);
+    boot->command_data = DmaAlloc((size_t)COMMAND_SLOTS * COMMAND_SLOT_BYTES);
     if (!boot->rx_buffers.view || !boot->context.view || !boot->rx_free.view ||
-        !boot->rx_used.view || !boot->rx_status.view || !boot->commands.view) {
+        !boot->rx_used.view || !boot->rx_status.view || !boot->commands.view ||
+        !boot->command_data.view) {
         return FALSE;
     }
-    memset(boot->rx_buffers.view, 0, (size_t)RX_RING_COUNT * RX_BUFFER_BYTES);
     FillReceiveRing(boot);
 
     info = (CONTEXT_INFO *)boot->context.view;
@@ -604,14 +708,32 @@ static BOOL KickFirmware(const BOOT *boot, ULONG hw_rev, ULONG phy)
     return !g_io_failed;
 }
 
-/* ---- waiting for ALIVE ------------------------------------------------ */
+/* ---- messages from the firmware --------------------------------------- */
+#define MESSAGES_PRINTED 60
 
-/* Prints the messages in one receive buffer. Returns the ALIVE status, or -1
- * if there is no ALIVE message in it. */
-static int ReadBuffer(const UCHAR *buffer, int index)
+static struct {
+    ULONG64 start;
+    ULONG current;           /* next receive buffer to look at */
+    BOOL ring_announced;
+    int alive;               /* ALIVE status, -1 until it arrives */
+    BOOL init_complete;
+    int wanted_index;        /* command awaiting its response, or -1 */
+    ULONG wanted_code;
+    BOOL answered, refused;
+    UCHAR response[RX_BUFFER_BYTES];
+    ULONG response_length;
+    int printed;
+} g_rx;
+
+static ULONG Elapsed(void)
+{
+    return (ULONG)((Microseconds() - g_rx.start) / 1000);
+}
+
+/* One buffer can hold several messages, each starting on a 64-byte line. */
+static void ReadBuffer(const UCHAR *buffer, ULONG index)
 {
     ULONG offset = 0;
-    int alive = -1;
 
     while (offset + 8 <= RX_BUFFER_BYTES) {
         const UCHAR *p = buffer + offset;
@@ -620,66 +742,233 @@ static int ReadBuffer(const UCHAR *buffer, int index)
         ULONG length = 4 + (len_flags & 0x3fff);
 
         if (len_flags == RX_FRAME_INVALID ||
-            (qid == 0 && idx == 0 && code == 0) || length < 8 ||
+            (qid == 0 && idx == 0 && code == 0 && group == 0) || length < 8 ||
             length > RX_BUFFER_BYTES - offset) {
             break;
         }
-        printf("  mesaj: tampon %d, kod 0x%02lx, grup 0x%02lx, %lu bayt\n",
-               index, code, group, length);
+        if (g_rx.printed++ < MESSAGES_PRINTED) {
+            printf("  %lu ms: mesaj, tampon %lu, kod 0x%02lx, grup 0x%02lx, "
+                   "sira %lu, kuyruk 0x%02lx, %lu bayt\n", Elapsed(), index,
+                   code, group, idx, qid, length);
+        }
         if (code == 0x01 && group == 0 && length >= 10) {
-            alive = p[8] | (p[9] << 8);
+            g_rx.alive = p[8] | (p[9] << 8);
+        }
+        if (code == 0x04 && group == 0) {
+            g_rx.init_complete = TRUE;
+        }
+        if (code == 0x02 && group == 0 && length >= 16) {
+            printf("  firmware HATA mesaji: tur 0x%08lx, komut 0x%02x\n",
+                   FwLe32(p + 8), p[12]);
+        }
+        /* A response carries the queue and index of its command; the top
+         * bit of the queue marks unsolicited notifications. */
+        if (g_rx.wanted_index >= 0 && qid == 0 &&
+            idx == (ULONG)g_rx.wanted_index && code == g_rx.wanted_code) {
+            g_rx.response_length = length - 8;
+            memcpy(g_rx.response, p + 8, length - 8);
+            g_rx.refused = (group & 0x40) != 0;
+            g_rx.answered = TRUE;
         }
         offset += (length + RX_FRAME_ALIGN - 1) & ~(ULONG)(RX_FRAME_ALIGN - 1);
     }
-    return alive;
+}
+
+/* Handles whatever the chip has delivered. FALSE if it reported an error. */
+static BOOL Pump(const BOOT *boot)
+{
+    volatile USHORT *status = (volatile USHORT *)boot->rx_status.view;
+    ULONG cause = Rd(CSR_INT);
+    ULONG closed;
+    BOOL took = FALSE;
+
+    if (g_io_failed || cause == 0xffffffff) {
+        printf("Karta erisim koptu.\n");
+        return FALSE;
+    }
+    if (!g_rx.ring_announced && ((cause & INT_ALIVE) || Elapsed() >= 300)) {
+        printf("%lu ms: alim tamponlari bildiriliyor (ALIVE kesmesi %s)\n",
+               Elapsed(), (cause & INT_ALIVE) ? "geldi" : "gorulmedi");
+        /* The firmware has set up its receive hardware by now. */
+        FillReceiveRing(boot);
+        MemoryBarrier();
+        Wr(RFH_Q0_FRBDCB_WIDX_TRG, 8);
+        g_rx.ring_announced = TRUE;
+    }
+    if (cause & (INT_SW_ERR | INT_HW_ERR)) {
+        printf("%lu ms: kart hata bildirdi, CSR_INT = 0x%08lx\n", Elapsed(),
+               cause);
+        return FALSE;
+    }
+    if (cause != 0) {
+        Wr(CSR_INT, cause);   /* acknowledge */
+    }
+    closed = status[0] & (RX_RING_COUNT - 1);
+    while (g_rx.current != closed) {
+        UCHAR *buffer = (UCHAR *)boot->rx_buffers.view +
+                        (size_t)g_rx.current * RX_BUFFER_BYTES;
+
+        MemoryBarrier();
+        ReadBuffer(buffer, g_rx.current);
+        memset(buffer, 0, RX_BUFFER_BYTES);
+        g_rx.current = (g_rx.current + 1) % RX_RING_COUNT;
+        took = TRUE;
+    }
+    if (took) {
+        /* Hand the buffers back; the chip wants a multiple of 8. */
+        ULONG last = closed == 0 ? RX_RING_COUNT - 1 : closed - 1;
+
+        MemoryBarrier();
+        Wr(RFH_Q0_FRBDCB_WIDX_TRG, last & ~7u);
+    }
+    return TRUE;
+}
+
+static BOOL WaitFor(const BOOT *boot, const BOOL *done, ULONG timeout_ms)
+{
+    ULONG64 end = Microseconds() + (ULONG64)timeout_ms * 1000;
+
+    for (;;) {
+        if (!Pump(boot)) {
+            return FALSE;
+        }
+        if (*done) {
+            return TRUE;
+        }
+        if (Microseconds() > end) {
+            return FALSE;
+        }
+        Sleep(1);
+    }
 }
 
 static BOOL WaitForAlive(const BOOT *boot)
 {
-    volatile USHORT *status = (volatile USHORT *)boot->rx_status.view;
-    ULONG64 start = Microseconds();
-    BOOL ring_announced = FALSE;
-    ULONG current = 0;
+    ULONG64 end;
 
-    while (Microseconds() - start < 2000000) {
-        ULONG cause = Rd(CSR_INT);
-        ULONG elapsed = (ULONG)((Microseconds() - start) / 1000);
-        ULONG closed;
-
-        if (g_io_failed || cause == 0xffffffff) {
-            printf("Karta erisim koptu.\n");
+    memset(&g_rx, 0, sizeof(g_rx));
+    g_rx.start = Microseconds();
+    g_rx.alive = -1;
+    g_rx.wanted_index = -1;
+    end = g_rx.start + 2000000;
+    while (g_rx.alive < 0) {
+        if (!Pump(boot)) {
             return FALSE;
         }
-        if (!ring_announced && ((cause & INT_ALIVE) || elapsed >= 300)) {
-            printf("%lu ms: alim tamponlari bildiriliyor (ALIVE kesmesi %s)\n",
-                   elapsed, (cause & INT_ALIVE) ? "geldi" : "gorulmedi");
-            /* The firmware has set up its receive hardware by now. */
-            FillReceiveRing(boot);
-            MemoryBarrier();
-            Wr(RFH_Q0_FRBDCB_WIDX_TRG, 8);
-            ring_announced = TRUE;
-        }
-        if (cause & (INT_SW_ERR | INT_HW_ERR)) {
-            printf("%lu ms: kart hata bildirdi, CSR_INT = 0x%08lx\n", elapsed,
-                   cause);
+        if (Microseconds() > end) {
+            printf("2 saniye icinde ALIVE mesaji gelmedi.\n");
             return FALSE;
-        }
-        closed = status[0] & (RX_RING_COUNT - 1);
-        while (current != closed) {
-            int alive = ReadBuffer((const UCHAR *)boot->rx_buffers.view +
-                                       (size_t)current * RX_BUFFER_BYTES,
-                                   (int)current);
-
-            if (alive >= 0) {
-                printf("%lu ms: ALIVE mesaji, durum 0x%04x\n", elapsed, alive);
-                return alive == ALIVE_STATUS_OK;
-            }
-            current = (current + 1) % RX_RING_COUNT;
         }
         Sleep(1);
     }
-    printf("2 saniye icinde ALIVE mesaji gelmedi.\n");
-    return FALSE;
+    printf("%lu ms: ALIVE mesaji, durum 0x%04x\n", Elapsed(), g_rx.alive);
+    return g_rx.alive == ALIVE_STATUS_OK;
+}
+
+/* ---- commands to the firmware ----------------------------------------- */
+
+/* Puts one command on queue 0, rings the doorbell and waits for the reply. */
+static BOOL SendCommand(const BOOT *boot, const char *name, UCHAR group,
+                        UCHAR opcode, const void *payload, USHORT length)
+{
+    static int next;
+    int index = next;
+    UCHAR *slot;
+    ULONG64 physical;
+    COMMAND_HEADER *header;
+    TFD *tfd;
+    ULONG total = sizeof(COMMAND_HEADER) + length;
+
+    if (next >= COMMAND_SLOTS || total > COMMAND_SLOT_BYTES) {
+        printf("Komut yuvasi yetmiyor.\n");
+        return FALSE;
+    }
+    next++;
+    slot = (UCHAR *)boot->command_data.view +
+           (size_t)index * COMMAND_SLOT_BYTES;
+    physical = boot->command_data.physical +
+               (ULONG64)index * COMMAND_SLOT_BYTES;
+    memset(slot, 0, COMMAND_SLOT_BYTES);
+    header = (COMMAND_HEADER *)slot;
+    header->opcode = opcode;
+    header->group = group;
+    header->index = (UCHAR)index;
+    header->queue = 0;
+    header->length = length;
+    memcpy(slot + sizeof(*header), payload, length);
+
+    /* The first 20 bytes go in one transfer buffer, the rest in a second. */
+    tfd = (TFD *)boot->commands.view + index;
+    memset(tfd, 0, sizeof(*tfd));
+    tfd->tb[0].length = (USHORT)(total < FIRST_TB_BYTES ? total
+                                                        : FIRST_TB_BYTES);
+    tfd->tb[0].address = physical;
+    tfd->buffer_count = 1;
+    if (total > FIRST_TB_BYTES) {
+        tfd->tb[1].length = (USHORT)(total - FIRST_TB_BYTES);
+        tfd->tb[1].address = physical + FIRST_TB_BYTES;
+        tfd->buffer_count = 2;
+    }
+
+    g_rx.wanted_index = index;
+    g_rx.wanted_code = opcode;
+    g_rx.answered = FALSE;
+    printf("%lu ms: komut gonderiliyor: %s\n", Elapsed(), name);
+    MemoryBarrier();
+    Wr(HBUS_TARG_WRPTR, (ULONG)((index + 1) % TX_RING_COUNT));  /* queue 0 */
+
+    if (!WaitFor(boot, &g_rx.answered, 1000)) {
+        printf("%s: cevap gelmedi.\n", name);
+        return FALSE;
+    }
+    g_rx.wanted_index = -1;
+    if (g_rx.refused) {
+        printf("%s: firmware komutu reddetti.\n", name);
+        return FALSE;
+    }
+    printf("%lu ms: %s cevaplandi (%lu bayt)\n", Elapsed(), name,
+           g_rx.response_length);
+    return TRUE;
+}
+
+/* The start-up conversation of the OpenBSD driver's init run, then a first
+ * question: what the radio can do. */
+static BOOL TalkToFirmware(const BOOT *boot)
+{
+    ULONG value;
+    const UCHAR *r = g_rx.response;
+    ULONG sku;
+
+    value = 1u << 1;   /* init flags: NVM access commands follow */
+    if (!SendCommand(boot, "INIT_EXTENDED_CFG", 0x02, 0x03, &value, 4)) {
+        return FALSE;
+    }
+    value = 0;
+    if (!SendCommand(boot, "NVM_ACCESS_COMPLETE", 0x0c, 0x00, &value, 4)) {
+        return FALSE;
+    }
+    if (!WaitFor(boot, &g_rx.init_complete, 2000)) {
+        printf("INIT_COMPLETE bildirimi gelmedi.\n");
+        return FALSE;
+    }
+    printf("%lu ms: INIT_COMPLETE geldi\n", Elapsed());
+    value = 0;
+    if (!SendCommand(boot, "NVM_GET_INFO", 0x0c, 0x02, &value, 4)) {
+        return FALSE;
+    }
+    if (g_rx.response_length < 20) {
+        printf("NVM cevabi beklenenden kisa.\n");
+        return FALSE;
+    }
+    sku = FwLe32(r + 8);
+    printf("Kart bilgisi: NVM surumu 0x%04x, verici anten maskesi 0x%lx, "
+           "alici anten maskesi 0x%lx\n", r[4] | (r[5] << 8), FwLe32(r + 12),
+           FwLe32(r + 16));
+    printf("Destek: 2.4GHz %s, 5GHz %s, 802.11n %s, ac %s, ax %s\n",
+           (sku & 1) ? "var" : "yok", (sku & 2) ? "var" : "yok",
+           (sku & 4) ? "var" : "yok", (sku & 8) ? "var" : "yok",
+           (sku & 16) ? "var" : "yok");
+    return TRUE;
 }
 
 static void PrintState(const char *when, const BOOT *boot)
@@ -724,6 +1013,40 @@ static int Fail(const char *why)
     return 1;
 }
 
+/* Runs the driver installer while this process already holds its memory:
+ * large blocks that were free a moment ago may be gone after an install. */
+static BOOL RunInstaller(int count, char **parts)
+{
+    static char line[4096];
+    STARTUPINFOA startup = { sizeof(startup) };
+    PROCESS_INFORMATION process;
+    DWORD code = 2;
+    size_t used = 0;
+    int i;
+
+    for (i = 0; i < count; i++) {
+        int n = _snprintf_s(line + used, sizeof(line) - used, _TRUNCATE,
+                            "\"%s\" ", parts[i]);
+        if (n < 0) {
+            return FALSE;
+        }
+        used += (size_t)n;
+    }
+    printf("--- Surucu kuruluyor (Wi-Fi simdi kapanacak) ---\n");
+    if (!CreateProcessA(NULL, line, NULL, NULL, TRUE, 0, NULL, NULL, &startup,
+                        &process)) {
+        printf("Kurucu calistirilamadi, hata %lu\n", GetLastError());
+        return FALSE;
+    }
+    WaitForSingleObject(process.hProcess, INFINITE);
+    GetExitCodeProcess(process.hProcess, &code);
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    printf("Kurucu cikis kodu: %lu (0 tamam, 1 yeniden baslatma ister, "
+           "2 hata)\n", code);
+    return code == 0;
+}
+
 int main(int argc, char **argv)
 {
     static FW_IMAGE fw;
@@ -732,13 +1055,17 @@ int main(int argc, char **argv)
     ULONG raw_rev, rf_id, hw_rev, stopped = 0;
     DWORD got = 0;
     BOOL alive = FALSE;
+    BOOL talked = FALSE;
+    BOOL memory_only;
 
     setvbuf(stdout, NULL, _IONBF, 0);
     if (argc < 2) {
-        printf("usage: fwboot <firmware file> [--dry]\n");
+        printf("usage: fwboot <firmware file> "
+               "[--dry | --memory | --install <command...>]\n");
         return 2;
     }
     g_dry = argc > 2 && strcmp(argv[2], "--dry") == 0;
+    memory_only = argc > 2 && strcmp(argv[2], "--memory") == 0;
 
     error = FwLoad(argv[1], &fw);
     if (error != NULL) {
@@ -750,20 +1077,27 @@ int main(int argc, char **argv)
            fw.phy_config);
 
     /* All memory is secured before the hardware is touched. */
-    if (!AllocateBlocks() || !BuildBootMemory(&fw, &boot, 0x351)) {
+    if (!AllocateBlocks() || !AllocateReceivePages() ||
+        !BuildBootMemory(&fw, &boot, 0x351)) {
         FreeBlocks();
         return Fail("Yukleme bellegi hazirlanamadi.");
     }
     printf("Yukleme bellegi hazir: %d. blokta %zu KB kullanildi, "
            "context 0x%llx\n", g_current_block + 1, g_used / 1024,
            (unsigned long long)boot.context.physical);
-    if (g_dry) {
+    if (g_dry || memory_only) {
         FreeBlocks();
-        printf("Kuru calisma bitti, donanima dokunulmadi.\n"
-               "SONUC: BASARILI\n");
+        printf("%s bitti, donanima dokunulmadi.\nSONUC: BASARILI\n",
+               g_dry ? "Kuru calisma" : "Bellek denemesi");
         return 0;
     }
 
+    if (argc > 3 && strcmp(argv[2], "--install") == 0) {
+        if (!RunInstaller(argc - 3, argv + 3)) {
+            FreeBlocks();
+            return Fail("Surucu kurulamadi.");
+        }
+    }
     g_device = OpenProbe();
     if (g_device == INVALID_HANDLE_VALUE) {
         printf("Windows hatasi %lu\n", GetLastError());
@@ -794,7 +1128,11 @@ int main(int argc, char **argv)
         if (KickFirmware(&boot, hw_rev, fw.phy_config)) {
             alive = WaitForAlive(&boot);
         }
-        PrintState(alive ? "calisiyor" : "hata aninda", &boot);
+        if (alive) {
+            printf("--- komutlar ---\n");
+            talked = TalkToFirmware(&boot);
+        }
+        PrintState(talked ? "calisiyor" : "hata aninda", &boot);
     }
 
     printf("--- kart durduruluyor ---\n");
@@ -810,6 +1148,8 @@ int main(int argc, char **argv)
     FreeBlocks();
     SetThreadExecutionState(ES_CONTINUOUS);
 
-    printf(alive ? "SONUC: BASARILI\n" : "SONUC: BASARISIZ\n");
-    return alive ? 0 : 1;
+    printf("Firmware yukleme: %s, komutlar: %s\n",
+           alive ? "oldu" : "olmadi", talked ? "oldu" : "olmadi");
+    printf(talked ? "SONUC: BASARILI\n" : "SONUC: BASARISIZ\n");
+    return talked ? 0 : 1;
 }

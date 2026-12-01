@@ -38,16 +38,14 @@ if ($Boot) {
     if ((Get-FileHash $firmware -Algorithm SHA256).Hash -ne $expected) {
         throw "Firmware dosyasi beklenen dosya degil: $firmware"
     }
-    # Fail here, with Wi-Fi still up, if the memory cannot be had.
-    & "$out\memtest.exe" | Out-Host
-    if ($LASTEXITCODE -ne 0) { throw 'Bellek testi basarisiz, kurulum yapilmadi.' }
 }
 
 Write-Host 'Bu deneme sunlari yapar:'
 Write-Host ' 1. Gecici bir sertifika olusturup bilgisayarin guvenilen listesine ekler.'
 Write-Host ' 2. Wi-Fi kartini deneme surucusune verir (Wi-Fi yaklasik 1 dakika KAPANIR).'
 if ($Boot) {
-    Write-Host ' 3. Intel firmware dosyasini karta yukler ve "calisiyorum" cevabini bekler.'
+    Write-Host ' 3. Intel firmware dosyasini karta yukler, "calisiyorum" cevabini bekler'
+    Write-Host '    ve ona ilk komutlari gonderir (kart bilgisi sorar).'
     Write-Host '    Kart bu sirada bilgisayarin bellegine yazar. Hata olursa mavi ekran ya da'
     Write-Host '    donma olabilir; o durumda yeniden baslatip restore.ps1 calistirin.'
 } else {
@@ -86,21 +84,24 @@ try {
     # Nothing else can be signed with this certificate from here on.
     Remove-Item "Cert:\LocalMachine\My\$($cert.Thumbprint)" -DeleteKey
 
-    Write-Host '--- Surucu kuruluyor (Wi-Fi simdi kapanacak) ---'
     $ErrorActionPreference = 'Continue'
-    & $devcon update "$signed\axprobe.inf" $hardware
-    Write-Host "devcon cikis kodu: $LASTEXITCODE (0 tamam, 1 yeniden baslatma ister, 2 hata)"
-    Start-Sleep -Seconds 3
-
-    foreach ($key in 'DEVPKEY_Device_DriverInfPath', 'DEVPKEY_Device_ProblemCode',
-                     'DEVPKEY_Device_ProblemStatus') {
-        $value = (Get-PnpDeviceProperty -InstanceId $card.InstanceId -KeyName $key).Data
-        Write-Host "$key = $value"
-    }
     if ($Boot) {
+        # fwboot takes its memory first, then installs the driver itself, so
+        # Wi-Fi stays up if the memory cannot be had.
         Write-Host '--- Firmware yukleme ---'
-        & "$out\fwboot.exe" $firmware | Out-Host
+        & "$out\fwboot.exe" $firmware --install $devcon update "$signed\axprobe.inf" `
+            $hardware | Out-Host
     } else {
+        Write-Host '--- Surucu kuruluyor (Wi-Fi simdi kapanacak) ---'
+        & $devcon update "$signed\axprobe.inf" $hardware
+        Write-Host "devcon cikis kodu: $LASTEXITCODE (0 tamam, 1 yeniden baslatma ister, 2 hata)"
+        Start-Sleep -Seconds 3
+
+        foreach ($key in 'DEVPKEY_Device_DriverInfPath', 'DEVPKEY_Device_ProblemCode',
+                         'DEVPKEY_Device_ProblemStatus') {
+            $value = (Get-PnpDeviceProperty -InstanceId $card.InstanceId -KeyName $key).Data
+            Write-Host "$key = $value"
+        }
         Write-Host '--- Karttan okuma ---'
         & "$out\axread.exe" | Out-Host
     }
