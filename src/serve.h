@@ -84,7 +84,10 @@ static void ForwardFrame(const UCHAR *frame, ULONG length, int dbm,
     out[3] = 0;
     out[4] = 0x22;                      /* present: flags, signal strength */
     out[5] = out[6] = out[7] = 0;
-    out[8] = 0;                         /* the checksum is not included */
+    /* The card hands over every frame with its 4-byte checksum at the end
+     * (measured on AWDL frames: all 187 of them); the flag tells the client to
+     * remove it. */
+    out[8] = 0x10;
     out[9] = (UCHAR)(signed char)dbm;
     if (padded && header > 0 && length >= header + 2) {
         memcpy(out + 10, frame, header);

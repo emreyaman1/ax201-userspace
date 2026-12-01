@@ -139,7 +139,7 @@ Sıradaki: `radio` süreci (pipe sunucusu, MIT `radio_link.h`) + Python test ist
 - 40 sn'de 475 AWDL action frame duyuldu (iPhone AirDrop ekranı açıkken)
 - İstemci ayrılıp sunucu yeniden istemci beklemeye döndü, sorun yok
 
-Açık: AWDL karelerinin sonunda 4 baytlık sağlama toplamı (FCS) olup olmadığı. İlk testin TLV ayrıştırıcısı 81 karenin hepsinde "artık bayt var" dedi; büyük olasılıkla FCS var (`IN_CRC32` süzgeç biti). İstemci iki varsayımı ayrı sayacak şekilde düzeltildi.
+Çözüldü (ikinci çalıştırma): düzeltilmiş test AWDL karelerinin **tamamında** (187/187 ve süzgeçte 195/195) sonda 4 baytlık sağlama toplamı (FCS) olduğunu gösterdi; kart kareleri bu şekilde veriyor. Sunucu artık radiotap bayrağına FCS-sonda (0x10) yazıyor, istemci kırpıyor. Gönderilen kareler FCS'siz.
 
 ## Önerilen aşamalar (her biri bağımsız bir karar noktası)
 0. Hazırlık: bu PC'de Kernel DMA Protection / Secure Boot / "Lock pages in memory" durumu.
