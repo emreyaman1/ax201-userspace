@@ -118,6 +118,19 @@ Aşamalar:
 
 Gerekecek indirmeler (henüz yapılmadı): MinGW-w64 GCC ve CMake bağımlılıkları (`awdld` derlemesi), OWL kaynağı, Wintun, Python paketleri.
 
+## ACK deneyi sonucu (2026-12-01 gece): kısmen
+`boot.ps1` çipi 3 kez sıfırdan başlatıp (dinleyici, istasyon, ad-hoc) kanal 11 ve 1'de 10'ar probe request gönderdi.
+
+| Ayar | Sonuç |
+|---|---|
+| dinleyici (MAC tipi 2) | 20/20 gönderildi; bize 18 cevap, 18'i de farklı mesaj; 9'unda retry biti |
+| istasyon (tip 5, bağlanmamış) | firmware hiçbir kare göndermedi (TX raporu yok), hiçbir şey alınmadı. Muhtemelen oturum koruması (time event) olmadan kanalda kalmıyor |
+| ad-hoc (tip 4) | ADD_STA sırasında firmware hatası (CSR_INT 0x82000000); büyük olasılıkla beacon şablonu vb. gerekli |
+
+Yorum (kesin değil): dinleyicide hiçbir mesaj iki kez gelmedi (18/18 farklı). ACK verilmeseydi gönderen aynı kareyi tekrar tekrar yollar, aynı sıra numarasıyla birden çok kopya görürdük. Retry bitli 9 karenin ilk denemesi kaçırılmış, tekrarı alınıp onaylanmış olabilir. Yani **dinleyici modunda donanım ACK veriyor olabilir**. Kesin kanıt gerçek iPhone trafiğinde (winawdl'nin ölçüsü: bize giden veri karelerinde retry oranı) gelecek.
+
+Sıradaki: `radio` süreci (pipe sunucusu, MIT `radio_link.h`) + Python test istemcisiyle AWDL karelerini pipe üzerinden görmek; sonra `awdld`.
+
 ## Önerilen aşamalar (her biri bağımsız bir karar noktası)
 0. Hazırlık: bu PC'de Kernel DMA Protection / Secure Boot / "Lock pages in memory" durumu.
 1. Register proxy: AX201'in register'ını okumak (kimlik/hardware revision).
