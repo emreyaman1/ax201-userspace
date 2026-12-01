@@ -5,7 +5,7 @@ Tarih: 2026-11-21 (ilk araştırma). 1. ve 2. aşama 2026-12-01 tarihinde denend
 ## Hedef makine (ölçüldü)
 - Wi-Fi: Intel AX201 160MHz, PCI `VEN_8086 DEV_43F0 SUBSYS_00748086`, Intel sürücü 24.70.0.3, firmware D4.79
 - `netsh wlan show wirelesscapabilities`: Network monitor mode, Promiscuous, IBSS: **Not supported**; Action Frame, Wi-Fi Direct: Supported
-- Ayrıca: kablolu Ethernet (Realtek) var, yani Wi-Fi'ı radyoya verince internet kesilmez.
+- Ayrıca: kablolu Ethernet (Realtek) bağlantı noktası var; kablo takılıysa Wi-Fi radyoya verilince internet kesilmez (testlerde kablo takılı değildi).
 
 ## Sonuç: Stok sürücüyle imkansız
 AWDL, ham 802.11 kare gönderip almayı ve belirli zaman dilimlerinde belirli kanalda bulunmayı ister. Intel'in Windows sürücüsü bunu uygulamaya açmıyor (Intel destek forumu da bunu söylüyor).
@@ -36,7 +36,7 @@ devourer'ın Intel karşılığı yok. Yazılması gereken: Intel "gen2" PCIe ta
 6. Tek makine, tek kart: test için sadece bu PC.
 
 ## Aşama 1 sonucu (2026-12-01): BAŞARILI
-`axprobe/` (UMDF 2, yalnız okuma) kuruldu, okudu, geri alındı. Intel sürücüsü (oem196.inf) geri geldi, deneme sertifikası kalmadı.
+`probe.ps1` (o sırada yalnız okuyan UMDF 2 sürücüsü) kuruldu, okudu, geri alındı. Intel sürücüsü (oem196.inf) geri geldi, deneme sertifikası kalmadı.
 
 | Register | Değer |
 |---|---|
@@ -45,12 +45,12 @@ devourer'ın Intel karşılığı yok. Yazılması gereken: Intel "gen2" PCIe ta
 | HW_REV (0x028) | 0x00000351 |
 | HW_RF_ID (0x09c) | 0x0010a100 |
 
-Yorum (iwlwifi bilgisine dayanan, kaynaktan henüz doğrulanmadı): MAC tipi 0x35 = QuZ, RF tipi 0x10A = HR; beklenen firmware ailesi `QuZ-a0-hr-b0`.
+Yorum (OpenBSD `iwx` kaynağından doğrulandı): düzeltilmiş HW_REV 0x354 = QuZ, RF tipi 0x10A = HR2; firmware `QuZ-a0-hr-b0`.
 
-Not: Claude uygulaması AppData altına yazılanları özel klasöre yönlendiriyor; derleme çıktısı `%USERPROFILE%\axprobe-build`.
+Not: paketlenmiş (MSIX) uygulamalardan AppData altına yazılanlar özel bir klasöre yönlenir; derleme çıktısı `%USERPROFILE%\axprobe-build`.
 
 ## Aşama 2 sonucu (2026-12-01): BAŞARILI, ilk gerçek denemede
-`axprobe/boot.ps1`: Intel firmware'i (`QuZ-a0-hr-b0-77`, core74::3cda2a2c) kullanıcı modundan yüklendi.
+`boot.ps1`: Intel firmware'i (`QuZ-a0-hr-b0-77`, core74::3cda2a2c) kullanıcı modundan yüklendi.
 - 66 ms: ALIVE kesme biti (CSR_INT bit 0) maske 0 iken göründü
 - 112 ms: ALIVE mesajı, durum 0xCAFE; ardından kod 0xb1 bildirimi
 - Durdurma: DMA durdu; Intel sürücüsü (oem196.inf) geri geldi; sertifika kalmadı
