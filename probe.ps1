@@ -2,13 +2,13 @@
 # identification registers, then restore Intel's driver. Run build.ps1 first.
 # With -Boot (step 2) it loads Intel's firmware into the chip instead.
 # Messages are Turkish (ASCII, so Windows PowerShell 5.1 prints them right).
-param([switch]$Boot, [switch]$Serve, [switch]$Awdl, [switch]$AirDrop)
+param([switch]$Boot, [switch]$Serve, [switch]$Awdl, [switch]$AirDrop, [switch]$Send)
 $ErrorActionPreference = 'Stop'
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
     ).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $admin) {
     Start-Process powershell.exe -Verb RunAs -ArgumentList `
-        "-NoProfile -NoExit -ExecutionPolicy Bypass -File `"$PSCommandPath`" $(if ($Boot) { '-Boot' }) $(if ($Serve) { '-Serve' }) $(if ($Awdl) { '-Awdl' }) $(if ($AirDrop) { '-AirDrop' })"
+        "-NoProfile -NoExit -ExecutionPolicy Bypass -File `"$PSCommandPath`" $(if ($Boot) { '-Boot' }) $(if ($Serve) { '-Serve' }) $(if ($Awdl) { '-Awdl' }) $(if ($AirDrop) { '-AirDrop' }) $(if ($Send) { '-Send' })"
     return
 }
 
@@ -31,7 +31,7 @@ if (-not $card) { throw 'Intel AX201 karti bulunamadi.' }
 $log = "$PSScriptRoot\sonuc.txt"
 $firmware = "$PSScriptRoot\firmware\iwlwifi-QuZ-a0-hr-b0-77.ucode"
 if ($Boot) {
-    $log = if ($AirDrop) { "$PSScriptRoot\sonuc-airdrop.txt" } elseif ($Awdl) { "$PSScriptRoot\sonuc-awdl.txt" } elseif ($Serve) { "$PSScriptRoot\sonuc-hat.txt" } else { "$PSScriptRoot\sonuc-yukleme.txt" }
+    $log = if ($Send) { "$PSScriptRoot\sonuc-gonder.txt" } elseif ($AirDrop) { "$PSScriptRoot\sonuc-airdrop.txt" } elseif ($Awdl) { "$PSScriptRoot\sonuc-awdl.txt" } elseif ($Serve) { "$PSScriptRoot\sonuc-hat.txt" } else { "$PSScriptRoot\sonuc-yukleme.txt" }
     $awdld = Join-Path $env:USERPROFILE 'awdl-build\winawdl\build\awdl\awdld.exe'
     if ($Awdl -and -not (Test-Path $awdld)) { throw "awdld yok: $awdld" }
     $airdropDir = Join-Path $env:USERPROFILE 'awdl-build\winawdl\airdrop'
@@ -50,7 +50,17 @@ if ($Boot) {
 Write-Host 'Bu deneme sunlari yapar:'
 Write-Host ' 1. Gecici bir sertifika olusturup bilgisayarin guvenilen listesine ekler.'
 Write-Host ' 2. Wi-Fi kartini deneme surucusune verir (Wi-Fi yaklasik 1 dakika KAPANIR).'
-if ($Boot -and $AirDrop) {
+if ($Boot -and $Send) {
+    Write-Host ' 3. Karti 6. kanalda hazir AWDL programina sunar, bilgisayara gecici bir'
+    Write-Host '    SANAL AG KARTI (awdl0, Wintun) ve iki GUVENLIK DUVARI kurali ekler.'
+    Write-Host '    Sonra BLUETOOTH ile yakindaki Apple cihazlarina "AirDrop var" sinyali'
+    Write-Host '    yayar (herkese acik alicilari uyandirir; kimlik tasimaz), iPhone''u'
+    Write-Host '    bulur ve kucuk bir TEST RESMI (renk gecisi, fotograf degil) gonderir.'
+    Write-Host '    iPhone''da "Kabul Et" demeniz gerekir. Yaklasik 4 dakika; bitince sanal'
+    Write-Host '    kart, surucu ve kurallar KALDIRILIR.'
+    Write-Host '    iPhone: ekran ACIK ve kilitsiz; Ayarlar > Genel > AirDrop > "10 Dakika'
+    Write-Host '    Boyunca Herkes".'
+} elseif ($Boot -and $AirDrop) {
     Write-Host ' 3. Karti 6. kanalda hazir AWDL programina sunar, bilgisayara gecici bir'
     Write-Host '    SANAL AG KARTI (awdl0, WireGuard''in imzali Wintun surucusu) ekler ve iki'
     Write-Host '    GUVENLIK DUVARI kurali acar (yalnizca yerel AirDrop agindan gelen'
@@ -126,9 +136,19 @@ try {
             -RedirectStandardOutput "$out\awdld.txt" -RedirectStandardError "$out\awdld-err.txt"
         # Not in isolated mode (-I): the receiver imports modules that sit
         # beside it.
-        $receiver = Start-Process -FilePath $python -PassThru -NoNewWindow -WorkingDirectory $airdropDir `
-            -ArgumentList '-u', "`"$airdropDir\receiver.py`"", '--outdir', "`"$received`"", '--name', 'AX201-Test', '--redact' `
-            -RedirectStandardOutput "$out\airdrop.txt" -RedirectStandardError "$out\airdrop-err.txt"
+        if ($Send) {
+            # Sender: after the AWDL daemon has had time to join, look for the
+            # iPhone (Bluetooth wake-up included) and send a generated picture.
+            $picture = Join-Path $out 'ax201-test.png'
+            & $python "$PSScriptRoot\test\make_png.py" $picture | Out-Host
+            $receiver = Start-Process -FilePath 'powershell.exe' -PassThru -NoNewWindow `
+                -ArgumentList '-NoProfile', '-Command', "Start-Sleep 30; Set-Location `"$airdropDir`"; & `"$python`" -u sender.py `"$picture`" --name AX201-Test --search 150" `
+                -RedirectStandardOutput "$out\airdrop.txt" -RedirectStandardError "$out\airdrop-err.txt"
+        } else {
+            $receiver = Start-Process -FilePath $python -PassThru -NoNewWindow -WorkingDirectory $airdropDir `
+                -ArgumentList '-u', "`"$airdropDir\receiver.py`"", '--outdir', "`"$received`"", '--name', 'AX201-Test', '--redact' `
+                -RedirectStandardOutput "$out\airdrop.txt" -RedirectStandardError "$out\airdrop-err.txt"
+        }
         Write-Host '--- Kart sunucusu (hazir yazinca iPhone ile gonderin) ---'
         & "$out\fwboot.exe" $firmware --serve-install 6 240 $devcon update "$signed\axprobe.inf" `
             $hardware | Out-Host
