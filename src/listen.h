@@ -109,12 +109,12 @@ static BOOL SendChannel(const BOOT *boot, const FW_IMAGE *fw, ULONG action,
     words[0] = 0;               /* id 0, color 0 */
     words[1] = action;
     if (FwHasCapability(fw, CAPA_ULTRA_HB_CHANNELS)) {
-        words[2] = LISTEN_CHANNEL;
+        words[2] = (ULONG)g_channel;
         words[3] = 1;           /* 2.4 GHz band, 20 MHz, control position 0 */
         words[5] = rlc ? 0 : chain_info;
         length = 32;
     } else {
-        words[2] = 1 | (LISTEN_CHANNEL << 8);
+        words[2] = 1 | ((ULONG)g_channel << 8);
         words[4] = rlc ? 0 : chain_info;
         length = 28;
     }
@@ -135,8 +135,6 @@ static BOOL SendChannel(const BOOT *boot, const FW_IMAGE *fw, ULONG action,
  * for it. */
 static BOOL StartListening(const BOOT *boot, const FW_IMAGE *fw)
 {
-    /* A locally administered address: the card's own is never read. */
-    static const UCHAR own[6] = { 0x02, 0x00, 0x00, 0x00, 0x00, 0x01 };
     MAC_CONTEXT mac;
     ADD_STATION station;
     ULONG binding[7] = { 0 };
@@ -153,7 +151,7 @@ static BOOL StartListening(const BOOT *boot, const FW_IMAGE *fw)
     memset(&mac, 0, sizeof(mac));
     mac.action = CTXT_ADD;
     mac.mac_type = MAC_TYPE_LISTENER;
-    memcpy(mac.node_address, own, 6);
+    memcpy(mac.node_address, g_own_address, 6);
     memset(mac.bssid, 0xff, 6);
     mac.filter_flags = MONITOR_FILTER;
     mac.data[4] = 100;          /* beacon interval */
@@ -184,36 +182,4 @@ static BOOL StartListening(const BOOT *boot, const FW_IMAGE *fw)
     return SendChannel(boot, fw, CTXT_MODIFY,
                        (g_radio.rx_antennas & (g_radio.rx_antennas - 1)) ? 2
                                                                          : 1);
-}
-
-static BOOL Listen(const BOOT *boot)
-{
-    ULONG64 start = Microseconds();
-    ULONG shown = 0;
-
-    printf("--- %d saniye dinleniyor (kanal %d) ---\n", LISTEN_SECONDS,
-           LISTEN_CHANNEL);
-    while (Microseconds() - start < LISTEN_SECONDS * 1000000ull) {
-        ULONG seconds;
-
-        if (!Pump(boot)) {
-            return FALSE;
-        }
-        seconds = (ULONG)((Microseconds() - start) / 1000000);
-        if (seconds >= shown + 3) {
-            shown = seconds;
-            printf("  %lu sn: %lu paket, %lu AWDL\n", seconds, g_heard.frames,
-                   g_heard.awdl);
-        }
-        Sleep(1);
-    }
-    printf("Duyulan paket: %lu (bozuk: %lu)\n", g_heard.frames,
-           g_heard.damaged);
-    printf("  yonetim %lu (ag duyurusu %lu, arama %lu, eylem %lu), kontrol "
-           "%lu, veri %lu\n", g_heard.management, g_heard.beacons,
-           g_heard.probes, g_heard.actions, g_heard.control, g_heard.data);
-    printf("  farkli gonderici: %lu, en guclu sinyal: %d dBm, kanal: %d\n",
-           g_heard.senders, g_heard.strongest_dbm, g_heard.channel);
-    printf("  Apple AWDL paketi: %lu\n", g_heard.awdl);
-    return g_heard.frames > 0;
 }

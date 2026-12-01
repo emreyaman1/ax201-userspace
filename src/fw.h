@@ -78,6 +78,21 @@ static __inline int FwCommandVersion(const FW_IMAGE *fw, int group,
     return -1;
 }
 
+/* The version of the notification a command answers with, or -1. */
+static __inline int FwNotificationVersion(const FW_IMAGE *fw, int group,
+                                          int command)
+{
+    int i;
+
+    for (i = 0; i < fw->version_count; i++) {
+        if (fw->versions[4 * i] == command &&
+            fw->versions[4 * i + 1] == group) {
+            return fw->versions[4 * i + 3];
+        }
+    }
+    return -1;
+}
+
 /* Returns NULL on success, otherwise what is wrong with the file. */
 static const char *FwLoad(const char *path, FW_IMAGE *fw)
 {

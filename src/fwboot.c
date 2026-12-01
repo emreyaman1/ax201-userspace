@@ -585,6 +585,8 @@ static void ConfigureRadio(ULONG hw_rev, ULONG phy)
 typedef struct {
     DMA context, rx_free, rx_used, rx_status, commands, rx_buffers;
     DMA command_data;    /* the bytes of the commands we send */
+    /* The queue frames are sent from: descriptors, lengths, contents. */
+    DMA tx_ring, tx_bytes, tx_data;
 } BOOT;
 
 static void FillReceiveRing(const BOOT *boot)
@@ -627,6 +629,12 @@ static BOOL BuildBootMemory(const FW_IMAGE *fw, BOOT *boot, USHORT mac_id)
     boot->rx_status = DmaAlloc(16);
     boot->commands = DmaAlloc((size_t)TX_RING_COUNT * TFD_BYTES);
     boot->command_data = DmaAlloc((size_t)COMMAND_SLOTS * COMMAND_SLOT_BYTES);
+    boot->tx_ring = DmaAlloc((size_t)TX_RING_COUNT * TFD_BYTES);
+    boot->tx_bytes = DmaAlloc(4096);
+    boot->tx_data = DmaAlloc((size_t)TX_RING_COUNT * 256);
+    if (!boot->tx_ring.view || !boot->tx_bytes.view || !boot->tx_data.view) {
+        return FALSE;
+    }
     if (!boot->rx_buffers.view || !boot->context.view || !boot->rx_free.view ||
         !boot->rx_used.view || !boot->rx_status.view || !boot->commands.view ||
         !boot->command_data.view) {
@@ -769,6 +777,12 @@ static void ReadBuffer(const UCHAR *buffer, ULONG index)
         if (code == 0x02 && group == 0 && length >= 16) {
             printf("  firmware HATA mesaji: tur 0x%08lx, komut 0x%02x\n",
                    FwLe32(p + 8), p[12]);
+        }
+        /* The firmware's report on a frame we sent. */
+        if (code == 0x1c && qid != 0 && qid == g_tx.queue &&
+            idx == (g_tx.index & 0xff) && length >= 8 + 42) {
+            g_tx.status = p[8 + 40];
+            g_tx.answered = TRUE;
         }
         /* A response carries the queue and index of its command; the top
          * bit of the queue marks unsolicited notifications. */
@@ -992,6 +1006,7 @@ static BOOL TalkToFirmware(const BOOT *boot)
 }
 
 #include "listen.h"
+#include "transmit.h"
 
 static void PrintState(const char *when, const BOOT *boot)
 {
@@ -1156,9 +1171,11 @@ int main(int argc, char **argv)
             talked = TalkToFirmware(&boot);
         }
         if (talked) {
-            printf("--- dinleme hazirligi ---\n");
-            heard = ConfigureDevice(&boot, &fw) && StartListening(&boot, &fw) &&
-                    Listen(&boot);
+            printf("--- radyo hazirligi ---\n");
+            heard = ConfigureDevice(&boot, &fw) &&
+                    StartListening(&boot, &fw) &&
+                    EnableTransmitQueue(&boot, &fw) &&
+                    TransmitTest(&boot, &fw);
         }
         PrintState(heard ? "calisiyor" : "hata aninda", &boot);
     }
@@ -1176,7 +1193,7 @@ int main(int argc, char **argv)
     FreeBlocks();
     SetThreadExecutionState(ES_CONTINUOUS);
 
-    printf("Firmware yukleme: %s, komutlar: %s, dinleme: %s\n",
+    printf("Firmware yukleme: %s, komutlar: %s, gonderme: %s\n",
            alive ? "oldu" : "olmadi", talked ? "oldu" : "olmadi",
            heard ? "oldu" : "olmadi");
     printf(heard ? "SONUC: BASARILI\n" : "SONUC: BASARISIZ\n");

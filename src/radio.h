@@ -8,8 +8,19 @@
  */
 #pragma once
 
-#define LISTEN_CHANNEL      6          /* 2.4 GHz; AWDL uses it too */
-#define LISTEN_SECONDS      15
+/* The 2.4 GHz channel the radio is tuned to. */
+static int g_channel = 1;
+
+/* A locally administered address: the card's own is never read. */
+static const UCHAR g_own_address[6] = { 0x02, 0x00, 0x00, 0x00, 0x00, 0x01 };
+
+/* The transmit queue and the firmware's reports about it. */
+static struct {
+    ULONG queue, next, index, rate;
+    BOOL answered;
+    ULONG status, last_status;
+    ULONG succeeded, failed, silent;
+} g_tx;
 
 #define GROUP_LONG          0x01       /* where the old commands live now */
 #define GROUP_SYSTEM        0x02
@@ -75,6 +86,7 @@ C_ASSERT(sizeof(ADD_STATION) == 48);
 static struct {
     ULONG frames, damaged, management, control, data;
     ULONG beacons, probes, actions, awdl;
+    ULONG replies;                  /* probe responses addressed to us */
     ULONG senders;
     UCHAR sender[MAX_SENDERS][6];   /* only to count them; never printed */
     int strongest_dbm;              /* 0 until something is heard */
@@ -131,6 +143,9 @@ static void HandleFrame(const UCHAR *p, ULONG size)
             g_heard.beacons++;
         } else if (subtype == 4 || subtype == 5) {
             g_heard.probes++;
+            if (subtype == 5 && memcmp(frame + 4, g_own_address, 6) == 0) {
+                g_heard.replies++;
+            }
         } else if (subtype == 13) {
             /* The firmware may insert 2 padding bytes after the header. */
             ULONG body = 24 + ((frame[1] & 0x80) ? 4 : 0) +
