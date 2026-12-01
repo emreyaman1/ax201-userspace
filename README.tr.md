@@ -18,9 +18,10 @@ araştırma kodu.
 | 5 | Mesaj göndermek (modemler cevap veriyor) | Çalışıyor |
 | 5b | Gelen mesajlara "aldım" onayı vermek | Başlanmadı |
 | 6a | iPhone ile AWDL ağına katılmak (winawdl'nin hazır programıyla) | Çalışıyor (henüz dosya aktarımı yok) |
-| 6b | Sanal ağ kartı, AirDrop katmanı, dosya aktarımı | Başlanmadı |
+| 6b | Sanal ağ kartı, AirDrop katmanı: iPhone'dan fotoğraf almak | Çalışıyor (tek fotoğraf, tek deneme) |
+| 6c | iPhone'a göndermek, 5 GHz kanalları, hız | Başlanmadı |
 
-6b adımının bu çipte hiç çalışmaması da mümkün.
+Alma çalışıyor; gönderme ve hız açık.
 
 Yalnızca **tek** bir bilgisayarda denendi (2026-12-01).
 

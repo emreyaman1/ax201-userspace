@@ -151,6 +151,16 @@ Sıradaki: `radio` süreci (pipe sunucusu, MIT `radio_link.h`) + Python test ist
 
 Yani AWDL protokolü Windows'ta Intel AX201 üzerinde çalışıyor. Kalanlar: Wintun `awdl0` arayüzü (sürücü kurar), güvenlik duvarı kuralları, AirDrop (Python) katmanı, gerekirse BLE uyandırma, 5 GHz kanallar (44/149) için kanal geçişi.
 
+## AirDrop alma sonucu (2026-12-01/02 gece): BAŞARILI
+`airdrop.ps1` (ikinci deneme; ilkinde alıcı Python `-I` kipi yüzünden hiç açılmamıştı): Wintun `awdl0` + 2 güvenlik duvarı kuralı geçici eklendi, `awdld` + winawdl `receiver.py` çalıştı.
+- iPhone ("10 dakika herkes") alıcıyı mDNS ile buldu, `/Discover`, `/Ask`, `/Upload` tamamlandı
+- **Bir JPEG fotoğraf alındı: 2.023.397 bayt, duyurulan boyutla birebir**, geçerli JPEG başı/sonu; yaklaşık 4 saniyede (~0,5 MB/s). Görüntü açılmadı
+- Bize adresli 1600 kareden yalnızca 70'i retry bitli (%4): donanım ACK'i çalışıyor (winawdl'de ACK'siz referans %85)
+- Temizlik doğrulandı: firewall kuralları, Wintun sürücüsü, `awdl0`, sertifika kalmadı
+- Alıcı dosyaları sormadan kabul ediyor (onay soran kısım winawdl'nin ayrı uygulamasında)
+
+Sıradaki: iPhone'a gönderme (BLE ile iPhone'u uyandırmak), 5 GHz kanalları (44/149; `SET_CHANNEL` desteği), hız (block ack, toplulaştırma, hız merdiveni), onay soran arayüz.
+
 ## Önerilen aşamalar (her biri bağımsız bir karar noktası)
 0. Hazırlık: bu PC'de Kernel DMA Protection / Secure Boot / "Lock pages in memory" durumu.
 1. Register proxy: AX201'in register'ını okumak (kimlik/hardware revision).

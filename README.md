@@ -20,9 +20,10 @@ is early research code.
 | 5 | Transmit frames (probe requests, answered by access points) | Works |
 | 5b | Acknowledge received frames | Not started |
 | 6a | AWDL: join an iPhone's AWDL network through winawdl's daemon | Works (no data transfer yet) |
-| 6b | Virtual adapter, AirDrop layer, file transfer | Not started |
+| 6b | Virtual adapter, AirDrop layer: receive a photo from an iPhone | Works (one photo, one run) |
+| 6c | Send to an iPhone, 5 GHz channels, speed | Not started |
 
-It may turn out that step 6b cannot be made to work on this card.
+Receiving works; sending and speed are open.
 [Owly](https://github.com/t4t5/owly) reports that on Linux the AX201 can do
 AWDL only with Wi-Fi taken down, and slowly.
 
