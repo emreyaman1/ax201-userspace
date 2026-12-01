@@ -723,8 +723,10 @@ static struct {
     BOOL lar;            /* the firmware manages the regulatory domain */
 } g_radio;
 
+static int g_command_next;   /* next slot of the command queue */
+
 /* ---- messages from the firmware --------------------------------------- */
-#define MESSAGES_PRINTED 60
+#define MESSAGES_PRINTED 30
 
 static struct {
     ULONG64 start;
@@ -763,7 +765,8 @@ static void ReadBuffer(const UCHAR *buffer, ULONG index)
         }
         if (code == 0xc1 && group <= 1) {
             HandleFrame(p + 8, length - 8);
-        } else if (code != 0xc0 && g_rx.printed++ < MESSAGES_PRINTED) {
+        } else if (code != 0xc0 && code != 0x1c &&
+                   g_rx.printed++ < MESSAGES_PRINTED) {
             printf("  %lu ms: mesaj, tampon %lu, kod 0x%02lx, grup 0x%02lx, "
                    "sira %lu, kuyruk 0x%02lx, %lu bayt\n", Elapsed(), index,
                    code, group, idx, qid, length);
@@ -895,19 +898,18 @@ static BOOL SendCommandVersion(const BOOT *boot, const char *name,
                                UCHAR group, UCHAR opcode, UCHAR version,
                                const void *payload, USHORT length)
 {
-    static int next;
-    int index = next;
+    int index = g_command_next;
     UCHAR *slot;
     ULONG64 physical;
     COMMAND_HEADER *header;
     TFD *tfd;
     ULONG total = sizeof(COMMAND_HEADER) + length;
 
-    if (next >= COMMAND_SLOTS || total > COMMAND_SLOT_BYTES) {
+    if (index >= COMMAND_SLOTS || total > COMMAND_SLOT_BYTES) {
         printf("Komut yuvasi yetmiyor.\n");
         return FALSE;
     }
-    next++;
+    g_command_next++;
     slot = (UCHAR *)boot->command_data.view +
            (size_t)index * COMMAND_SLOT_BYTES;
     physical = boot->command_data.physical +
@@ -1044,6 +1046,8 @@ static HANDLE OpenProbe(void)
     return INVALID_HANDLE_VALUE;
 }
 
+#include "ackstudy.h"
+
 static int Fail(const char *why)
 {
     printf("%s\nSONUC: BASARISIZ\n", why);
@@ -1089,11 +1093,8 @@ int main(int argc, char **argv)
     static FW_IMAGE fw;
     static BOOT boot;
     const char *error;
-    ULONG raw_rev, rf_id, hw_rev, stopped = 0;
-    DWORD got = 0;
-    BOOL alive = FALSE;
-    BOOL talked = FALSE;
-    BOOL heard = FALSE;
+    ULONG raw_rev, rf_id, hw_rev;
+    BOOL measured;
     BOOL memory_only;
 
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -1160,42 +1161,14 @@ int main(int argc, char **argv)
                                                          : "KAPALI");
 
     SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
-    printf("--- kart baslatiliyor ---\n");
-    if (StartHardware()) {
-        printf("--- firmware yukleniyor ---\n");
-        if (KickFirmware(&boot, hw_rev, fw.phy_config)) {
-            alive = WaitForAlive(&boot);
-        }
-        if (alive) {
-            printf("--- komutlar ---\n");
-            talked = TalkToFirmware(&boot);
-        }
-        if (talked) {
-            printf("--- radyo hazirligi ---\n");
-            heard = ConfigureDevice(&boot, &fw) &&
-                    StartListening(&boot, &fw) &&
-                    EnableTransmitQueue(&boot, &fw) &&
-                    TransmitTest(&boot, &fw);
-        }
-        PrintState(heard ? "calisiyor" : "hata aninda", &boot);
-    }
+    measured = AckStudy(&fw, &boot, hw_rev, raw_rev);
 
-    printf("--- kart durduruluyor ---\n");
-    if (DeviceIoControl(g_device, IOCTL_AXPROBE_STOP, NULL, 0, &stopped,
-                        sizeof(stopped), &got, NULL)) {
-        printf("DMA durdu: %s\n", stopped ? "evet" : "onay gelmedi, sifirlandi");
-    } else {
-        printf("Durdurma istegi basarisiz, hata %lu\n", GetLastError());
-    }
     /* Closing the handle stops the chip once more, whatever happened above. */
     CloseHandle(g_device);
     Sleep(500);
     FreeBlocks();
     SetThreadExecutionState(ES_CONTINUOUS);
 
-    printf("Firmware yukleme: %s, komutlar: %s, gonderme: %s\n",
-           alive ? "oldu" : "olmadi", talked ? "oldu" : "olmadi",
-           heard ? "oldu" : "olmadi");
-    printf(heard ? "SONUC: BASARILI\n" : "SONUC: BASARISIZ\n");
-    return heard ? 0 : 1;
+    printf("SONUC: %s\n", measured ? "BASARILI" : "BASARISIZ");
+    return measured ? 0 : 1;
 }

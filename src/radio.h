@@ -8,6 +8,16 @@
  */
 #pragma once
 
+/* How the interface is announced to the firmware. A station-like one gets
+ * AWDL's cell address, acknowledgement rates and transmit parameters. */
+typedef struct {
+    const char *name;
+    ULONG mac_type, filter;
+    BOOL station_like;
+} INTERFACE_MODE;
+
+static const INTERFACE_MODE *g_mode;
+
 /* The 2.4 GHz channel the radio is tuned to. */
 static int g_channel = 1;
 
@@ -87,6 +97,9 @@ static struct {
     ULONG frames, damaged, management, control, data;
     ULONG beacons, probes, actions, awdl;
     ULONG replies;                  /* probe responses addressed to us */
+    ULONG to_us, to_us_retried;     /* any non-control frame to us */
+    ULONG messages;                 /* of those, how many were distinct */
+    UCHAR message[512][8];          /* sender and sequence number */
     ULONG senders;
     UCHAR sender[MAX_SENDERS][6];   /* only to count them; never printed */
     int strongest_dbm;              /* 0 until something is heard */
@@ -104,6 +117,28 @@ static void NoteSender(const UCHAR *address)
     }
     if (g_heard.senders < MAX_SENDERS) {
         memcpy(g_heard.sender[g_heard.senders++], address, 6);
+    }
+}
+
+/* Counts a frame addressed to us, its repeats and the distinct messages. */
+static void NoteForUs(const UCHAR *frame)
+{
+    UCHAR key[8];
+    ULONG i;
+
+    g_heard.to_us++;
+    if (frame[1] & 0x08) {
+        g_heard.to_us_retried++;
+    }
+    memcpy(key, frame + 10, 6);
+    memcpy(key + 6, frame + 22, 2);
+    for (i = 0; i < g_heard.messages; i++) {
+        if (memcmp(g_heard.message[i], key, sizeof(key)) == 0) {
+            return;
+        }
+    }
+    if (g_heard.messages < 512) {
+        memcpy(g_heard.message[g_heard.messages++], key, sizeof(key));
     }
 }
 
@@ -161,6 +196,10 @@ static void HandleFrame(const UCHAR *p, ULONG size)
         g_heard.control++;
     } else {
         g_heard.data++;
+    }
+    if (type != 1 && length >= 24 &&
+        memcmp(frame + 4, g_own_address, 6) == 0) {
+        NoteForUs(frame);
     }
     if (type != 1 && length >= 16) {
         NoteSender(frame + 10);

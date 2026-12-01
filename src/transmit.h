@@ -12,7 +12,6 @@
 #define TX_QUEUE_SIZE_CODE   5     /* log2(256) - 3 */
 #define TX_SLOT_BYTES        256
 #define TX_BODY_AT           64    /* where a slot keeps the frame body */
-#define PROBES_PER_CHANNEL   5
 
 /* Asks the firmware for a transmit queue for the listener's station. */
 static BOOL EnableTransmitQueue(const BOOT *boot, const FW_IMAGE *fw)
@@ -159,50 +158,4 @@ static BOOL PumpFor(const BOOT *boot, ULONG milliseconds)
         Sleep(1);
     }
     return TRUE;
-}
-
-/* Probes on the three usual 2.4 GHz channels. TRUE if anyone answered. */
-static BOOL TransmitTest(const BOOT *boot, const FW_IMAGE *fw)
-{
-    static const int channels[3] = { 1, 6, 11 };
-    ULONG chains = (g_radio.rx_antennas & (g_radio.rx_antennas - 1)) ? 2 : 1;
-    ULONG answered = 0, sent_ok = 0;
-    int c, i;
-
-    for (c = 0; c < 3; c++) {
-        ULONG frames, replies;
-
-        if (channels[c] != g_channel) {
-            g_channel = channels[c];
-            if (!SendChannel(boot, fw, CTXT_MODIFY, chains)) {
-                return FALSE;
-            }
-        }
-        printf("--- kanal %d: %d arama paketi gonderiliyor ---\n", g_channel,
-               PROBES_PER_CHANNEL);
-        if (!PumpFor(boot, 500)) {
-            return FALSE;
-        }
-        frames = g_heard.frames;
-        replies = g_heard.replies;
-        g_tx.succeeded = g_tx.failed = g_tx.silent = 0;
-        for (i = 0; i < PROBES_PER_CHANNEL; i++) {
-            if (!SendProbe(boot) || !PumpFor(boot, 300)) {
-                return FALSE;
-            }
-        }
-        if (!PumpFor(boot, 700)) {
-            return FALSE;
-        }
-        printf("  firmware: %lu gonderildi, %lu hata, %lu cevapsiz (son durum "
-               "0x%02lx)\n", g_tx.succeeded, g_tx.failed, g_tx.silent,
-               g_tx.last_status);
-        printf("  duyulan paket: %lu, BIZE gelen cevap: %lu\n",
-               g_heard.frames - frames, g_heard.replies - replies);
-        sent_ok += g_tx.succeeded;
-        answered += g_heard.replies - replies;
-    }
-    printf("Toplam: %lu paket gonderildi, bize %lu cevap geldi, %lu AWDL "
-           "paketi duyuldu\n", sent_ok, answered, g_heard.awdl);
-    return answered > 0;
 }

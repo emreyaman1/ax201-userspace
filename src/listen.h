@@ -150,13 +150,33 @@ static BOOL StartListening(const BOOT *boot, const FW_IMAGE *fw)
 
     memset(&mac, 0, sizeof(mac));
     mac.action = CTXT_ADD;
-    mac.mac_type = MAC_TYPE_LISTENER;
+    mac.mac_type = g_mode->mac_type;
     memcpy(mac.node_address, g_own_address, 6);
     memset(mac.bssid, 0xff, 6);
-    mac.filter_flags = MONITOR_FILTER;
-    mac.data[4] = 100;          /* beacon interval */
-    mac.data[6] = 100;          /* DTIM interval */
-    mac.data[8] = 10;           /* listen interval */
+    mac.filter_flags = g_mode->filter;
+    if (g_mode->station_like) {
+        static const UCHAR awdl_cell[6] = { 0x00, 0x25, 0x00, 0xff, 0x94,
+                                            0x73 };
+        int i;
+
+        memcpy(mac.bssid, awdl_cell, 6);
+        mac.cck_rates = 0x0f;   /* answer at 1, 2, 5.5 or 11 Mbit/s */
+        mac.ofdm_rates = 0x15;  /* or at 6, 12 or 24 */
+        for (i = 0; i < 4; i++) {
+            mac.ac[i].cw_min = 15;
+            mac.ac[i].cw_max = 1023;
+            mac.ac[i].aifsn = 3;
+            mac.ac[i].fifos = (UCHAR)(1 << i);
+        }
+    }
+    if (g_mode->mac_type == 4) {        /* ad-hoc */
+        mac.data[3] = 100;              /* beacon interval */
+        mac.data[4] = 0xffffffff / 100; /* its reciprocal */
+    } else {
+        mac.data[4] = 100;      /* beacon interval */
+        mac.data[6] = 100;      /* DTIM interval */
+        mac.data[8] = 10;       /* listen interval */
+    }
     if (!SendCommand(boot, "MAC_CONTEXT", GROUP_LONG, 0x28, &mac,
                      sizeof(mac))) {
         return FALSE;
