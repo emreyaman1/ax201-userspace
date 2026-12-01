@@ -19,9 +19,10 @@ is early research code.
 | 4 | Receive 802.11 frames in monitor mode, including Apple's AWDL frames | Works |
 | 5 | Transmit frames (probe requests, answered by access points) | Works |
 | 5b | Acknowledge received frames | Not started |
-| 6 | AWDL and AirDrop | Not started |
+| 6a | AWDL: join an iPhone's AWDL network through winawdl's daemon | Works (no data transfer yet) |
+| 6b | Virtual adapter, AirDrop layer, file transfer | Not started |
 
-It may turn out that steps 5b and 6 cannot be made to work on this card.
+It may turn out that step 6b cannot be made to work on this card.
 [Owly](https://github.com/t4t5/owly) reports that on Linux the AX201 can do
 AWDL only with Wi-Fi taken down, and slowly.
 

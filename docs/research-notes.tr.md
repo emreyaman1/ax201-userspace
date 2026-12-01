@@ -141,6 +141,16 @@ Sıradaki: `radio` süreci (pipe sunucusu, MIT `radio_link.h`) + Python test ist
 
 Çözüldü (ikinci çalıştırma): düzeltilmiş test AWDL karelerinin **tamamında** (187/187 ve süzgeçte 195/195) sonda 4 baytlık sağlama toplamı (FCS) olduğunu gösterdi; kart kareleri bu şekilde veriyor. Sunucu artık radiotap bayrağına FCS-sonda (0x10) yazıyor, istemci kırpıyor. Gönderilen kareler FCS'siz.
 
+## AWDL programı sonucu (2026-12-01 gece): BAŞARILI
+`awdl.ps1`: winawdl'nin değiştirilmemiş `awdld` programı (OWL tabanlı, GPL-3.0) kart sunucumuza bağlandı (`-n`: sanal ağ kartı yok, `-r`: adresler gizli). 60 saniyelik oturumda:
+- HELLO sürüm 3 kabul edildi; 3 Apple eşi bulundu, kanal sırası alındı (6/149, 6/44)
+- Senkronizasyon ağacına katıldı: "sync master is now …, peers 3, sync tree mac-1 -> mac-3"
+- ~1400 AWDL action frame alındı, **~1440 action frame kartımızdan gönderildi**, hiçbiri reddedilmedi
+- Veri karesi yok (aktarım denenmedi); başlangıçta 4 "unhandled frame (-3)" uyarısı
+- Kart sunucusu `SET_CHANNEL` (awdld'nin kanal geçişi isteği) desteklemiyor, kanal 6'da sabit
+
+Yani AWDL protokolü Windows'ta Intel AX201 üzerinde çalışıyor. Kalanlar: Wintun `awdl0` arayüzü (sürücü kurar), güvenlik duvarı kuralları, AirDrop (Python) katmanı, gerekirse BLE uyandırma, 5 GHz kanallar (44/149) için kanal geçişi.
+
 ## Önerilen aşamalar (her biri bağımsız bir karar noktası)
 0. Hazırlık: bu PC'de Kernel DMA Protection / Secure Boot / "Lock pages in memory" durumu.
 1. Register proxy: AX201'in register'ını okumak (kimlik/hardware revision).

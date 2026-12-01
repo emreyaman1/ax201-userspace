@@ -17,9 +17,10 @@ araştırma kodu.
 | 4 | Havadaki mesajları dinlemek (iPhone'un AirDrop sinyali dahil) | Çalışıyor |
 | 5 | Mesaj göndermek (modemler cevap veriyor) | Çalışıyor |
 | 5b | Gelen mesajlara "aldım" onayı vermek | Başlanmadı |
-| 6 | iPhone ile konuşmak (AWDL ve AirDrop) | Başlanmadı |
+| 6a | iPhone ile AWDL ağına katılmak (winawdl'nin hazır programıyla) | Çalışıyor (henüz dosya aktarımı yok) |
+| 6b | Sanal ağ kartı, AirDrop katmanı, dosya aktarımı | Başlanmadı |
 
-5b ve 6. adımların bu çipte hiç çalışmaması da mümkün.
+6b adımının bu çipte hiç çalışmaması da mümkün.
 
 Yalnızca **tek** bir bilgisayarda denendi (2026-12-01).
 
