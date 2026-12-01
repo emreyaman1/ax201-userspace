@@ -19,9 +19,10 @@ araştırma kodu.
 | 5b | Gelen mesajlara "aldım" onayı vermek | Başlanmadı |
 | 6a | iPhone ile AWDL ağına katılmak (winawdl'nin hazır programıyla) | Çalışıyor (henüz dosya aktarımı yok) |
 | 6b | Sanal ağ kartı, AirDrop katmanı: iPhone'dan fotoğraf almak | Çalışıyor (tek fotoğraf, tek deneme) |
-| 6c | iPhone'a göndermek, 5 GHz kanalları, hız | Başlanmadı |
+| 6c | iPhone'a resim göndermek (Bluetooth ile uyandırma, telefonda kabul) | Çalışıyor (tek resim, tek deneme) |
+| 6d | 5 GHz kanalları, hız, kullanışlı arayüz | Başlanmadı |
 
-Alma çalışıyor; gönderme ve hız açık.
+Alma ve gönderme birer kez çalıştı; hız ve kullanım kolaylığı açık.
 
 Yalnızca **tek** bir bilgisayarda denendi (2026-12-01).
 

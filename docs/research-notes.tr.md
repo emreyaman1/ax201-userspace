@@ -161,6 +161,13 @@ Yani AWDL protokolü Windows'ta Intel AX201 üzerinde çalışıyor. Kalanlar: W
 
 Sıradaki: iPhone'a gönderme (BLE ile iPhone'u uyandırmak), 5 GHz kanalları (44/149; `SET_CHANNEL` desteği), hız (block ack, toplulaştırma, hız merdiveni), onay soran arayüz.
 
+## AirDrop gönderme sonucu (2026-12-02 gece): BAŞARILI
+`airdrop-send.ps1`: Bluetooth radyosu açıkken BLE yayını başladı ("Bluetooth beacon on"), iPhone ~2 sn'de bulundu, telefonda "Kabul Et" denince 183 KB'lık üretilmiş test resmi gönderildi (0,1 MB/s, yaklaşık 2 sn).
+- İlk gönderme denemesi başarısızdı: Windows Bluetooth radyosu **Kapalı** olduğundan BLE yayını `Aborted` oldu (Apple kimliği ya da yük biçimi fark etmedi; kimlik 0xFFFF de abort etti). Betik artık Bluetooth kapalıysa Wi-Fi'a dokunmadan durur
+- Temizlik yine doğrulandı (awdl0, kurallar, Wintun, sertifika yok)
+
+Açık işler: 5 GHz kanalları (44/149; `SET_CHANNEL`), hız (block ack, toplulaştırma, hız merdiveni: şimdi 6 Mbit/s OFDM sabit), onay soran arayüz, kurulumun sadeleştirilmesi.
+
 ## Önerilen aşamalar (her biri bağımsız bir karar noktası)
 0. Hazırlık: bu PC'de Kernel DMA Protection / Secure Boot / "Lock pages in memory" durumu.
 1. Register proxy: AX201'in register'ını okumak (kimlik/hardware revision).

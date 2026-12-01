@@ -21,9 +21,10 @@ is early research code.
 | 5b | Acknowledge received frames | Not started |
 | 6a | AWDL: join an iPhone's AWDL network through winawdl's daemon | Works (no data transfer yet) |
 | 6b | Virtual adapter, AirDrop layer: receive a photo from an iPhone | Works (one photo, one run) |
-| 6c | Send to an iPhone, 5 GHz channels, speed | Not started |
+| 6c | Send a picture to an iPhone (Bluetooth wake-up, accept on the phone) | Works (one picture, one run) |
+| 6d | 5 GHz channels, speed, a friendlier front end | Not started |
 
-Receiving works; sending and speed are open.
+Receiving and sending work once each; speed and ease of use are open.
 [Owly](https://github.com/t4t5/owly) reports that on Linux the AX201 can do
 AWDL only with Wi-Fi taken down, and slowly.
 
