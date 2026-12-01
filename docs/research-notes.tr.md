@@ -89,6 +89,16 @@ Açık sorular: neden yalnız 1 beacon sayıldı; sık gelen `0xf5` (grup 0x05) 
 
 Sıradaki: TX kuyruğu (SCD_QUEUE_CONFIG) ve kare gönderme; AWDL için ACK ve zamanlama.
 
+## Gönderme (TX) sonucu (2026-12-01 gece): BAŞARILI, ilk denemede
+- `SCD_QUEUE_CONFIG` v3 ile kuyruk 1 açıldı (monitor sta 2, TID 15, 256 girdi)
+- Kanal 1/6/11'de toplam 15 probe request: firmware 15/15 başarılı (durum 0x01)
+- Bize adresli probe response: 1 + 1 + 9 = 11 (ACK vermediğimiz için tekrarlar dahil olabilir)
+- TX_CMD notif v7, rate_n_flags v2 (anten A, 1 Mbps CCK), byte count tablosu girdisi dword cinsinden
+
+Açık sorular: beacon neredeyse hiç sayılmıyor; kanal 1'de 3 sn içinde yalnız 1 paket.
+
+Sıradaki: (a) gelen unicast karelere donanımın ACK vermesi, (b) AWDL senkronizasyonu ve kanal dizisi (OWL, GPL-3.0; winawdl üst katmanları bir seçenek), (c) IPv6 için sanal ağ kartı, (d) AirDrop (OpenDrop, GPL-3.0) ve BLE uyandırma.
+
 ## Önerilen aşamalar (her biri bağımsız bir karar noktası)
 0. Hazırlık: bu PC'de Kernel DMA Protection / Secure Boot / "Lock pages in memory" durumu.
 1. Register proxy: AX201'in register'ını okumak (kimlik/hardware revision).

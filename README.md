@@ -17,16 +17,35 @@ is early research code.
 | 2 | DMA memory from user mode; boot Intel's firmware and get its ALIVE message | Works |
 | 3 | Send commands to the firmware and read its replies | Works |
 | 4 | Receive 802.11 frames in monitor mode, including Apple's AWDL frames | Works |
-| 5 | Transmit frames and acknowledge | Not started |
+| 5 | Transmit frames (probe requests, answered by access points) | Works |
+| 5b | Acknowledge received frames | Not started |
 | 6 | AWDL and AirDrop | Not started |
 
-It may turn out that steps 5 and 6 cannot be made to work on this card.
+It may turn out that steps 5b and 6 cannot be made to work on this card.
 [Owly](https://github.com/t4t5/owly) reports that on Linux the AX201 can do
 AWDL only with Wi-Fi taken down, and slowly.
 
 Tested on **one** machine, one successful run per step: Intel AX201
 `8086:43F0` (subsystem `8086:0074`, `HW_REV 0x351`, `RF_ID 0x0010a100`), 64-bit
 Windows 11 build 26300 with memory integrity on, 2026-12-01.
+
+Step 5, first run: five probe requests on each of channels 1, 6 and 11 from a
+made-up locally administered address.
+
+```text
+Gonderme kuyrugu 1 acildi (baslangic 0)
+--- kanal 1: 5 arama paketi gonderiliyor ---
+  firmware: 5 gonderildi, 0 hata, 0 cevapsiz (son durum 0x01)
+  duyulan paket: 1, BIZE gelen cevap: 1
+--- kanal 6: ...  BIZE gelen cevap: 1
+--- kanal 11: ... BIZE gelen cevap: 9
+Toplam: 15 paket gonderildi, bize 11 cevap geldi
+SONUC: BASARILI
+```
+
+(All 15 frames were reported sent; 11 probe responses came back addressed to
+us. Nothing acknowledges them yet, so some are probably retransmissions.)
+Beacons are still hardly ever counted, which is unexplained.
 
 Step 4, first run: 15 seconds on channel 6 with an iPhone showing the AirDrop
 share sheet next to the PC.
@@ -73,7 +92,8 @@ SONUC: BASARILI
   "context information", hands the firmware sections to the card, waits for
   ALIVE and then sends commands through command queue 0.
 * `src/listen.h`, `src/radio.h`: tune to a channel, add a listener interface and
-  count the frames received. Nothing is transmitted on purpose.
+  count the frames received.
+* `src/transmit.h`: add a transmit queue and send probe requests.
 
 A free 2 MiB block is not always there on a machine that has been up for a long
 time. `fwboot` waits up to a minute and gives up before touching Wi-Fi.
@@ -155,8 +175,8 @@ Step 1, read registers:
 powershell -ExecutionPolicy Bypass -File .\probe.ps1
 ```
 
-Steps 2 to 4, boot the firmware, send commands and listen for 15 seconds.
-Receiving radio traffic is regulated in some places; know your local rules.
+Steps 2 to 5: boot the firmware, send commands, then probe three channels and
+count what comes back. Radio use is regulated; know your local rules.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\boot.ps1

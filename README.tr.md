@@ -15,10 +15,11 @@ araştırma kodu.
 | 2 | Çipin iç yazılımını yükleyip "çalışıyorum" cevabı almak | Çalışıyor |
 | 3 | Çipin iç yazılımına komut gönderip cevap almak | Çalışıyor |
 | 4 | Havadaki mesajları dinlemek (iPhone'un AirDrop sinyali dahil) | Çalışıyor |
-| 5 | Mesaj göndermek | Başlanmadı |
+| 5 | Mesaj göndermek (modemler cevap veriyor) | Çalışıyor |
+| 5b | Gelen mesajlara "aldım" onayı vermek | Başlanmadı |
 | 6 | iPhone ile konuşmak (AWDL ve AirDrop) | Başlanmadı |
 
-5. ve 6. adımların bu çipte hiç çalışmaması da mümkün.
+5b ve 6. adımların bu çipte hiç çalışmaması da mümkün.
 
 Yalnızca **tek** bir bilgisayarda denendi (2026-12-01).
 
