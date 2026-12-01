@@ -124,8 +124,10 @@ try {
         $daemon = Start-Process -FilePath $awdld -PassThru -NoNewWindow `
             -ArgumentList '-c', '6', '-r', '-v' `
             -RedirectStandardOutput "$out\awdld.txt" -RedirectStandardError "$out\awdld-err.txt"
-        $receiver = Start-Process -FilePath $python -PassThru -NoNewWindow `
-            -ArgumentList '-I', '-u', "`"$airdropDir\receiver.py`"", '--outdir', "`"$received`"", '--name', 'AX201-Test', '--redact' `
+        # Not in isolated mode (-I): the receiver imports modules that sit
+        # beside it.
+        $receiver = Start-Process -FilePath $python -PassThru -NoNewWindow -WorkingDirectory $airdropDir `
+            -ArgumentList '-u', "`"$airdropDir\receiver.py`"", '--outdir', "`"$received`"", '--name', 'AX201-Test', '--redact' `
             -RedirectStandardOutput "$out\airdrop.txt" -RedirectStandardError "$out\airdrop-err.txt"
         Write-Host '--- Kart sunucusu (hazir yazinca iPhone ile gonderin) ---'
         & "$out\fwboot.exe" $firmware --serve-install 6 240 $devcon update "$signed\axprobe.inf" `

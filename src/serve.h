@@ -14,6 +14,8 @@
 
 static HANDLE g_pipe = INVALID_HANDLE_VALUE;
 static BOOL g_client;
+static BOOL g_announced;      /* the "ready" banner has been shown */
+static ULONG64 g_connected_at;
 static BOOL g_had_client;   /* a client came and has not been cleaned up */
 static UCHAR g_bssid_filter[6];
 static volatile LONG g_stop;
@@ -192,6 +194,7 @@ static void TryAccept(void)
     hello.channel = (UCHAR)g_channel;
     g_client = TRUE;
     g_had_client = TRUE;
+    g_connected_at = Microseconds();
     memset(g_bssid_filter, 0, sizeof(g_bssid_filter));
     printf("Istemci baglandi.\n");
     SendToClient(RADIO_LINK_HELLO, (const UCHAR *)&hello, sizeof(hello));
@@ -244,6 +247,15 @@ static BOOL ServeRadio(const FW_IMAGE *fw, BOOT *boot, ULONG hw_rev,
         if (!Pump(boot)) {
             ok = FALSE;
             break;
+        }
+        /* Time for the iPhone to be told: the AWDL program has been running
+         * for a while, so the receiver is likely up. */
+        if (g_client && !g_announced && now - g_connected_at >= 15000000) {
+            g_announced = TRUE;
+            printf("\n*****************************************************\n"
+                   "***  HAZIR: simdi iPhone'dan gonderebilirsiniz.  ***\n"
+                   "***  Foto sec > Paylas > AirDrop > AX201-Test     ***\n"
+                   "*****************************************************\n\n");
         }
         if (now - last_report >= 5000000) {
             last_report = now;
