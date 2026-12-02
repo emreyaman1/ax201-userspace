@@ -168,6 +168,18 @@ Sıradaki: iPhone'a gönderme (BLE ile iPhone'u uyandırmak), 5 GHz kanalları (
 
 Açık işler: 5 GHz kanalları (44/149; `SET_CHANNEL`), hız (block ack, toplulaştırma, hız merdiveni: şimdi 6 Mbit/s OFDM sabit), onay soran arayüz, kurulumun sadeleştirilmesi.
 
+## Wi-Fi istemcisi sonucu (2026-12-02 akşam): BAŞARILI, ilk gerçek denemede (W2 + W3)
+Amaç: AirDrop sırasında Wi-Fi'ın kapanmaması için kartta kendi Wi-Fi istemcimizi yazmak (`docs/wifi-client-plan.md`). İlk deney şifresiz (açık) bir ağda, 2,4 GHz kanal 11, `probe.ps1 -Station`:
+- Kart, Windows'un sürücüsü olmadan **istasyon** (Wi-Fi istemcisi) olarak başlatıldı: PHY bağlamı, MAC bağlamı (tür: istasyon), bağlama, erişim noktası kaydı, yönetim kuyruğu, oturum koruması (OpenBSD iwx'in `iwx_auth` sırası). Hepsini firmware ilk seferde kabul etti.
+- Kimlik doğrulama KABUL (durum 0), iliştirme KABUL (durum 0); sonra MAC bağlamı "iliştirilmiş" olarak güncellendi.
+- DHCP teklifi ve onayı geldi (kira 2 gün, yönlendirici var, 4 DNS), yönlendiricinin donanım adresi ARP ile öğrenildi, **4 pingin 4'ü cevaplandı**.
+- 12 gönderilen çerçevenin 12'si firmware tarafından kabul edildi (başarısız 0), bize adresli 7 çerçeveden hiçbiri "tekrar" işaretli değil: kart bu kipte alındı onayını (ACK) düzgün veriyor.
+- Hızlar: yönetim ve veri çerçeveleri en düşük zorunlu hızda (1 Mbit/s CCK) gönderildi; hız merdiveni (TLC) henüz yok.
+- Ağ adı ve adresler kayda yazılmadı. Temizlik doğrulandı (sürücü silindi, sertifika kalmadı, Wi-Fi geri geldi).
+- Not: ilk deneme boş 2 MB bellek bloğu bulunamadığı için (hata 1450) başlamadı; Wi-Fi'a dokunulmadan durdu, gerçek yeniden başlatmadan sonra aynı komut sorunsuz çalıştı.
+
+Sıradaki: W6a (bağlıyken kanal 6'ya geçip dönmek, AWDL çerçevelerini duymak, bağlantının yaşadığını doğrulamak), W4 (Windows'un bu bağlantıyı Wintun ile kullanması), W5 (WPA2).
+
 ## Önerilen aşamalar (her biri bağımsız bir karar noktası)
 0. Hazırlık: bu PC'de Kernel DMA Protection / Secure Boot / "Lock pages in memory" durumu.
 1. Register proxy: AX201'in register'ını okumak (kimlik/hardware revision).

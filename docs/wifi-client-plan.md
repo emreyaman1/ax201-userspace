@@ -39,9 +39,9 @@ AWDL.
 
 | Stage | Proof on the hardware |
 |---|---|
-| W1 hear the access point | beacons of the chosen network are parsed: name (not logged), channel, security, rates |
-| W2 station comes up | authentication and association with an open network succeed (status 0) |
-| W3 data path | DHCP lease obtained, gateway answers ARP and ping, all from user space |
+| W1 hear the access point (done 2026-12-02) | beacons of the chosen network are parsed: name (not logged), channel, security, rates |
+| W2 station comes up (done 2026-12-02) | authentication and association with an open network succeed (status 0) |
+| W3 data path (done 2026-12-02) | DHCP lease obtained, gateway answers ARP and ping, all from user space |
 | W4 Windows uses it | Windows browses the internet through the virtual adapter, card given back at exit |
 | W5 WPA2-PSK | the same on a WPA2 network |
 | W6 AWDL beside it | an AirDrop transfer while the internet connection stays up |
