@@ -61,6 +61,12 @@ The test network used while building is open (no password) on 2.4 GHz channel
   control and aggregation come last.
 * While our driver owns the card and the station is not yet reliable, a test run
   has no internet. Every run restores the Windows driver when it ends.
+* The card's DMA memory needs one free 2 MB block of physical memory. After a
+  PC has been up for a while there may be none (error 1450, seen on 2026-12-02
+  before the first station run: nothing was touched, Wi-Fi stayed on); a real
+  restart (not Fast Startup) frees one. For a product this is not acceptable:
+  the radio program should be started at boot, take its memory then, and wait
+  for the app (a start-up task or a service).
 * Safety and privacy: the network name, addresses and password are never
   written to logs, commits or documents; test output carries counts only.
 
