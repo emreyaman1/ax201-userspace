@@ -28,6 +28,24 @@ Receiving and sending work once each; speed and ease of use are open.
 [Owly](https://github.com/t4t5/owly) reports that on Linux the AX201 can do
 AWDL only with Wi-Fi taken down, and slowly.
 
+### Keeping Wi-Fi on while using AirDrop (work in progress)
+
+With one Wi-Fi chip, AirDrop and the ordinary Wi-Fi connection exclude each
+other as long as Windows' driver owns the chip. The way out chosen here: make
+this driver a Wi-Fi client too (plan: [docs/wifi-client-plan.md](docs/wifi-client-plan.md)).
+
+| Stage | What | State |
+|---|---|---|
+| W1-W3 | The card joins an **open** network as an ordinary Wi-Fi client, gets an address (DHCP) and pings the router, without Windows' driver | Works (one run) |
+| W6a | While connected, leave the access point's channel for AWDL's (6) and come back: the iPhone's AWDL frames are heard, the connection survives 25 s away | Works (one run) |
+| W4 | Windows reaches the internet through the card's own connection (a Wintun adapter): ping, DNS, HTTPS, 8 MB in 6 s | Works (one run) |
+| W6b | AirDrop and the connection together (shared hardware address, channel scheduler) | Not started |
+| W5 | WPA2 networks | Not started |
+| W7 | Speed (HT rates), reconnects, DHCP renewal, start-up memory service, app integration | Not started |
+
+`app/` holds the window application (a fork of winawdl's, MIT) and `installer/`
+its installer; they are not yet connected to the Wi-Fi client.
+
 Tested on **one** machine, one successful run per step: Intel AX201
 `8086:43F0` (subsystem `8086:0074`, `HW_REV 0x351`, `RF_ID 0x0010a100`), 64-bit
 Windows 11 build 26300 with memory integrity on, 2026-12-01.

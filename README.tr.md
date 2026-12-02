@@ -24,7 +24,25 @@ araştırma kodu.
 
 Alma ve gönderme birer kez çalıştı; hız ve kullanım kolaylığı açık.
 
-Yalnızca **tek** bir bilgisayarda denendi (2026-12-01).
+### Wi-Fi kapanmadan AirDrop (üzerinde çalışılıyor)
+
+Tek Wi-Fi çipiyle, Windows'un sürücüsü çipi tuttuğu sürece AirDrop ile normal
+Wi-Fi bağlantısı birbirini dışlıyor. Seçilen çıkış yolu: bu sürücüyü aynı
+zamanda bir Wi-Fi istemcisi yapmak (plan: [docs/wifi-client-plan.md](docs/wifi-client-plan.md)).
+
+| Aşama | Ne | Durum |
+|---|---|---|
+| W1-W3 | Kart, Windows'un sürücüsü olmadan **şifresiz** bir ağa katılıyor, DHCP'den adres alıyor, yönlendiriciye ping atıyor | Çalışıyor (tek deneme) |
+| W6a | Bağlıyken ağın kanalından AirDrop kanalına (6) gidip dönmek: iPhone'un AWDL çerçeveleri duyuluyor, bağlantı 25 sn yokluğu kaldırıyor | Çalışıyor (tek deneme) |
+| W4 | Windows interneti kartın kendi bağlantısından kullanıyor (Wintun sanal kartı): ping, DNS, HTTPS, 8 MB 6 sn | Çalışıyor (tek deneme) |
+| W6b | AirDrop ile bağlantı birlikte (ortak donanım adresi, kanal zamanlayıcı) | Başlanmadı |
+| W5 | WPA2 ağları | Başlanmadı |
+| W7 | Hız, yeniden bağlanma, DHCP yenileme, açılışta bellek hizmeti, uygulamaya bağlama | Başlanmadı |
+
+`app/` pencere uygulamasını (winawdl'nin MIT lisanslı çatalı), `installer/` onun
+kurucusunu içerir; henüz Wi-Fi istemcisine bağlı değiller.
+
+Yalnızca **tek** bir bilgisayarda denendi (2026-12-01 ve 2026-12-02).
 
 ## Uyarılar
 
