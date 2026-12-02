@@ -111,7 +111,9 @@ static BOOL SendFrame(const BOOT *boot, const UCHAR *frame, ULONG length,
     *(USHORT *)(slot + 4) = (USHORT)length;
     *(USHORT *)(slot + 6) = (USHORT)(((header / 2) & 0x1f) << 8 |
                                      (pad ? (1u << 13) : 0));
-    *(ULONG *)(slot + 8) = 1 | 2;       /* use this rate, no encryption */
+    /* Use this rate, no encryption; with rate 0 the firmware chooses the rate
+     * (rate control, station.h) and only the encryption flag is set. */
+    *(ULONG *)(slot + 8) = rate != 0 ? (1 | 2) : 2;
     *(ULONG *)(slot + 20) = rate;
     memcpy(slot + 24, frame, header);
     memcpy(body, frame + header, body_length);

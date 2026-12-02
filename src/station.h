@@ -20,6 +20,13 @@
 
 #define STATION_STA_ID      0       /* the access point's entry in the firmware */
 static BOOL g_hop_test;             /* also try leaving the channel and coming back */
+static ULONG g_bridge_seconds;      /* more than 0: carry Windows' traffic this long (bridge.h) */
+static char g_wintun_path[MAX_PATH];
+static const FW_IMAGE *g_st_fw;
+/* Where received IPv4 packets and ARP messages go besides being handled here. */
+static void (*g_ip_sink)(const UCHAR *packet, ULONG length);
+static void (*g_arp_sink)(const UCHAR *ip, const UCHAR *mac);
+static void BridgeRun(const BOOT *boot, ULONG seconds);
 /* A station is given only the frames meant for it. While it is away to listen for
  * AWDL it also asks for every management frame (AWDL's are action frames). */
 static BOOL g_listen_wide;
@@ -50,6 +57,7 @@ static struct {
     BOOL dhcp_seen;
     USHORT echo_replies, echo_id;
     ULONG deauths;                      /* deauthentication frames from the access point */
+    BOOL use_tlc;                       /* the firmware chooses the rate of unicast data */
     USHORT ping_seq;
     BOOL arp_asked;
     UCHAR arp_from_mac[6], arp_from_ip[4];
@@ -118,6 +126,9 @@ static void HandleEthernet(const D11_PAYLOAD *p)
     g_st.bytes_in += p->payload_length;
     if (p->ethertype == 0x0806 &&
         NetParseArp(p->payload, p->payload_length, &arp)) {
+        if (g_arp_sink != NULL) {
+            g_arp_sink(arp.sender_ip, arp.sender_mac);
+        }
         if (arp.operation == 2 && g_st.dhcp_seen &&
             memcmp(arp.sender_ip, g_st.router, 4) == 0) {
             memcpy(g_st.router_mac, arp.sender_mac, 6);
@@ -129,6 +140,7 @@ static void HandleEthernet(const D11_PAYLOAD *p)
             g_st.arp_asked = TRUE;
         }
     } else if (p->ethertype == 0x0800 &&
+               (g_ip_sink == NULL || (g_ip_sink(p->payload, p->payload_length), TRUE)) &&
                NetParseIpv4(p->payload, p->payload_length, &ip)) {
         if (ip.protocol == NET_PROTO_UDP) {
             USHORT sport, dport;
@@ -350,6 +362,38 @@ static BOOL StartStation(const BOOT *boot, const FW_IMAGE *fw)
                        sizeof(protect));
 }
 
+/* Rate control (TLC_MNG_CONFIG): the firmware picks the rate of unicast data
+ * from the rates the network supports. A station that is not HT: iwx_rs_init. */
+static BOOL SendRateConfig(const BOOT *boot, const FW_IMAGE *fw)
+{
+    static const UCHAR units[12] = { 2, 4, 11, 22, 12, 18, 24, 36, 48, 72, 96,
+                                     108 };
+    int version = FwCommandVersion(fw, GROUP_DATA_PATH, 0x0f);
+    UCHAR cmd[28] = { 0 };
+    USHORT bitmap = 0;
+    int i, k;
+
+    for (i = 0; i < g_st.target.rate_count; i++) {
+        for (k = 0; k < 12; k++) {
+            if ((g_st.target.rates[i] & 0x7f) == units[k]) {
+                bitmap |= (USHORT)(1u << k);
+            }
+        }
+    }
+    if (bitmap == 0 || (version != 3 && version != 4)) {
+        printf("Hiz ayari yapilamiyor (surum %d, hiz kumesi 0x%04x).\n", version, bitmap);
+        return FALSE;
+    }
+    cmd[0] = STATION_STA_ID;
+    cmd[4] = 0;                         /* 20 MHz */
+    cmd[5] = 0;                         /* not HT */
+    cmd[6] = 1;                         /* chain A */
+    *(USHORT *)(cmd + 10) = bitmap;
+    *(USHORT *)(cmd + (version == 4 ? 24 : 20)) = 2352;     /* longest frame */
+    return SendCommand(boot, "TLC_MNG_CONFIG", GROUP_DATA_PATH, 0x0f, cmd,
+                       sizeof(cmd));
+}
+
 /* Starts the card from scratch as a station of g_st.target. */
 static BOOL BringUpStation(const FW_IMAGE *fw, BOOT *boot, ULONG hw_rev,
                            ULONG raw_rev)
@@ -423,7 +467,9 @@ static BOOL SendIp(const BOOT *boot, const UCHAR *destination_mac,
                                destination_mac, g_st.sequence++, 0x0800,
                                packet, n, 0);
 
-    return SendFrame(boot, frame, total, g_st.mgmt_rate, TRUE);
+    return SendFrame(boot, frame, total,
+                     (g_st.use_tlc && !(destination_mac[0] & 1)) ? 0 : g_st.mgmt_rate,
+                     TRUE);
 }
 
 static BOOL SendArp(const BOOT *boot, USHORT operation,
@@ -557,6 +603,8 @@ static BOOL JoinAndTalk(const BOOT *boot)
         return FALSE;
     }
     printf("MAC baglami iliskili olarak guncellendi.\n");
+    g_st.use_tlc = SendRateConfig(boot, g_st_fw);
+    printf("Hiz ayari (firmware secer): %s\n", g_st.use_tlc ? "yapildi" : "YAPILAMADI, sabit hiz");
 
     /* An address from the network's DHCP server. */
     g_st.xid = (ULONG)(Microseconds() & 0xffffffff);
@@ -686,6 +734,7 @@ static BOOL StationExperiment(const FW_IMAGE *fw, BOOT *boot, ULONG hw_rev,
     BOOL ok;
 
     memset(&g_st, 0, sizeof(g_st));
+    g_st_fw = fw;
     g_st.want_length = (int)strlen(ssid);
     if (g_st.want_length > 32) {
         printf("Ag adi cok uzun.\n");
@@ -735,6 +784,9 @@ static BOOL StationExperiment(const FW_IMAGE *fw, BOOT *boot, ULONG hw_rev,
         ok = JoinAndTalk(boot);
         if (ok && g_hop_test) {
             HopTest(fw, boot);
+        }
+        if (ok && g_bridge_seconds > 0) {
+            BridgeRun(boot, g_bridge_seconds);
         }
         if (g_st.assoc_status == 0) {
             UCHAR frame[64];

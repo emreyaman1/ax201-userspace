@@ -19,7 +19,11 @@
  *
  * Messages are Turkish in ASCII.
  */
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
+#include <iphlpapi.h>
+#include <netioapi.h>
 #include <winioctl.h>
 #include <cfgmgr32.h>
 #include <initguid.h>
@@ -1033,6 +1037,7 @@ static void PrintState(const char *when, const BOOT *boot)
 #include "ackstudy.h"
 #include "serve.h"
 #include "station.h"
+#include "bridge.h"
 
 /* Waits up to attempts * 250 ms for the driver's interface to appear. */
 static HANDLE OpenProbe(int attempts)
@@ -1149,6 +1154,15 @@ int main(int argc, char **argv)
         serve_channel = atoi(argv[3]);
         serve_seconds = atoi(argv[4]);
         install_from = 5;
+    } else if (argc > 8 && strcmp(argv[2], "--bridge-install") == 0) {
+        /* Windows uses the card's own Wi-Fi connection (bridge.h):
+         * <ssid> <channel> <seconds> <wintun.dll> <command that installs the driver...> */
+        station = TRUE;
+        station_ssid = argv[3];
+        serve_channel = atoi(argv[4]);
+        g_bridge_seconds = (ULONG)atoi(argv[5]);
+        strncpy_s(g_wintun_path, sizeof(g_wintun_path), argv[6], _TRUNCATE);
+        install_from = 7;
     } else if (argc > 5 && (strcmp(argv[2], "--station-install") == 0 ||
                             strcmp(argv[2], "--station-hop-install") == 0)) {
         g_hop_test = strcmp(argv[2], "--station-hop-install") == 0;

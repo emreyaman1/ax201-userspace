@@ -2,16 +2,16 @@
 # identification registers, then restore Intel's driver. Run build.ps1 first.
 # With -Boot (step 2) it loads Intel's firmware into the chip instead.
 # Messages are Turkish (ASCII, so Windows PowerShell 5.1 prints them right).
-param([switch]$Boot, [switch]$Serve, [switch]$Awdl, [switch]$AirDrop, [switch]$Send, [switch]$Station, [switch]$Hop)
+param([switch]$Boot, [switch]$Serve, [switch]$Awdl, [switch]$AirDrop, [switch]$Send, [switch]$Station, [switch]$Hop, [switch]$Bridge)
 $ErrorActionPreference = 'Stop'
 # -Station (docs\wifi-client-plan.md, stage W2/W3): the card joins the open
 # network this PC is on as an ordinary Wi-Fi client, on its own, without Windows.
-if ($Station -or $Hop) { $Boot = $true; $Station = $true }
+if ($Station -or $Hop -or $Bridge) { $Boot = $true; $Station = $true }
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
     ).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $admin) {
     Start-Process powershell.exe -Verb RunAs -ArgumentList `
-        "-NoProfile -NoExit -ExecutionPolicy Bypass -File `"$PSCommandPath`" $(if ($Boot) { '-Boot' }) $(if ($Serve) { '-Serve' }) $(if ($Awdl) { '-Awdl' }) $(if ($AirDrop) { '-AirDrop' }) $(if ($Send) { '-Send' }) $(if ($Station) { '-Station' }) $(if ($Hop) { '-Hop' })"
+        "-NoProfile -NoExit -ExecutionPolicy Bypass -File `"$PSCommandPath`" $(if ($Boot) { '-Boot' }) $(if ($Serve) { '-Serve' }) $(if ($Awdl) { '-Awdl' }) $(if ($AirDrop) { '-AirDrop' }) $(if ($Send) { '-Send' }) $(if ($Station) { '-Station' }) $(if ($Hop) { '-Hop' }) $(if ($Bridge) { '-Bridge' })"
     return
 }
 
@@ -42,6 +42,10 @@ if ($Boot) {
     $python = Join-Path $env:LOCALAPPDATA 'Programs\Python\Python313\python.exe'
     if (-not (Test-Path $python)) { $python = (Get-Command python).Source }
     if ($AirDrop -and -not (Test-Path "$airdropDir\receiver.py")) { throw "AirDrop katmani yok: $airdropDir" }
+    if ($Bridge) {
+        $wintun = Join-Path $env:USERPROFILE 'awdl-build\winawdl\build\awdl\wintun.dll'
+        if (-not (Test-Path $wintun)) { throw "wintun.dll yok: $wintun" }
+    }
     if ($Station) {
         # The network this PC is on now, read while Wi-Fi is still up. Only this
         # script and fwboot's command line see its name; nothing prints it.
@@ -86,6 +90,13 @@ if ($Boot -and $Station) {
     Write-Host '    dinler, sonra karti istasyon olarak baslatir, kimlik dogrular, iliskilenir,'
     Write-Host '    DHCP ile adres ister, yonlendiriciyi bulur ve ona 4 ping yollar.'
     Write-Host '    Ag adi ve adresler ekrana ve kayda YAZILMAZ. Yaklasik 1,5 dakika.'
+    if ($Bridge) {
+        Write-Host '    Sonra bilgisayara gecici bir SANAL AG KARTI (AXDrop, WireGuard''in imzali'
+        Write-Host '    Wintun surucusu) ekler, adresi, varsayilan yolu ve DNS''i ona verir:'
+        Write-Host '    Windows interneti BU programin Wi-Fi baglantisindan kullanir. Ping, DNS,'
+        Write-Host '    bir web sayfasi ve 8 MB indirme denenir (herkese acik siteler).'
+        Write-Host '    Bittiginde sanal kart ve Wintun surucusu KALDIRILIR. Yaklasik 2 dakika.'
+    }
     if ($Hop) {
         Write-Host '    Baglandiktan sonra karti iki kez 6. kanala (AWDL kanali) gecirip geri'
         Write-Host '    getirir (gitmeden agi "uyuyorum" diye uyarir). Birinci ziyaret iPhone''u'
@@ -174,9 +185,55 @@ try {
     $ErrorActionPreference = 'Continue'
     if ($Boot -and $Station) {
         Write-Host '--- Istasyon denemesi ---'
+        if ($Bridge) {
+            $stopFile = Join-Path $out 'stop.flag'
+            Remove-Item $stopFile -ErrorAction SilentlyContinue
+            $env:AXDROP_STOP_FILE = $stopFile
+            $p = Start-Process -FilePath "$out\fwboot.exe" -PassThru -NoNewWindow `
+                -ArgumentList "`"$firmware`"", '--bridge-install', "`"$ssid`"", $channel, 150, "`"$wintun`"", `
+                "`"$devcon`"", 'update', "`"$signed\axprobe.inf`"", "`"$hardware`"" `
+                -RedirectStandardOutput "$out\bridge.txt" -RedirectStandardError "$out\bridge-err.txt"
+            $ready = $false
+            for ($i = 0; $i -lt 360; $i++) {
+                if (Select-String -Path "$out\bridge.txt" -Pattern 'BRIDGE_READY' -Quiet -ErrorAction SilentlyContinue) { $ready = $true; break }
+                if ($p.HasExited) { break }
+                Start-Sleep -Milliseconds 500
+            }
+            if (-not $ready) {
+                Write-Host 'Kopru hazir olmadi; programin ciktisi:'
+            } else {
+                Write-Host '--- Windows tarafindan denemeler ---'
+                Start-Sleep -Seconds 3
+                Write-Host ('AXDrop karti: {0} IPv4 adresi, {1} varsayilan yol' -f @(Get-NetIPAddress -InterfaceAlias AXDrop -AddressFamily IPv4 -ErrorAction SilentlyContinue).Count, @(Get-NetRoute -InterfaceAlias AXDrop -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue).Count)
+                Write-Host '- ping 1.1.1.1'
+                ping.exe -n 4 -w 2500 1.1.1.1 | Out-Host
+                Write-Host '- DNS: example.com'
+                $names = @(Resolve-DnsName example.com -Type A -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress })
+                Write-Host ('  {0} adres cozuldu' -f $names.Count)
+                Write-Host '- HTTPS: https://example.com'
+                $sw = [Diagnostics.Stopwatch]::StartNew()
+                try { $r = Invoke-WebRequest -Uri 'https://example.com' -UseBasicParsing -TimeoutSec 25; Write-Host ('  durum {0}, {1} bayt, {2} ms' -f $r.StatusCode, $r.RawContentLength, $sw.ElapsedMilliseconds) }
+                catch { Write-Host ('  HATA: ' + $_.Exception.Message) }
+                Write-Host '- indirme: 8 MB'
+                $file = Join-Path $env:TEMP 'axdrop-speed.bin'
+                $sw.Restart()
+                try {
+                    Invoke-WebRequest -Uri 'https://speed.cloudflare.com/__down?bytes=8000000' -OutFile $file -UseBasicParsing -TimeoutSec 90
+                    $n = (Get-Item $file).Length
+                    Write-Host ('  {0} KB, {1:N1} sn, {2:N2} Mbit/s' -f [int]($n / 1KB), $sw.Elapsed.TotalSeconds, ($n * 8 / 1e6 / $sw.Elapsed.TotalSeconds))
+                } catch { Write-Host ('  HATA: ' + $_.Exception.Message) }
+                Remove-Item $file -ErrorAction SilentlyContinue
+            }
+            New-Item -ItemType File $stopFile -Force | Out-Null
+            if (-not $p.WaitForExit(60000)) { $p.Kill() }
+            Remove-Item Env:AXDROP_STOP_FILE -ErrorAction SilentlyContinue
+            Write-Host '--- Kopru programinin ciktisi (son satirlar) ---'
+            Get-Content "$out\bridge.txt", "$out\bridge-err.txt" | Select-Object -Last 40 | Out-Host
+        } else {
         $mode = if ($Hop) { '--station-hop-install' } else { '--station-install' }
         & "$out\fwboot.exe" $firmware $mode $ssid $channel $devcon update "$signed\axprobe.inf" `
             $hardware | Out-Host
+        }
     } elseif ($Boot -and $AirDrop) {
         # AWDL daemon with its virtual adapter, plus winawdl's AirDrop receiver.
         New-Item -ItemType Directory -Force $received | Out-Null
@@ -260,6 +317,11 @@ catch {
     Write-Host "HATA: $($_.Exception.Message)"
 }
 finally {
+    if ($Bridge) {
+        Get-WindowsDriver -Online | Where-Object { $_.OriginalFileName -like '*wintun*' } |
+            ForEach-Object { pnputil.exe /delete-driver $_.Driver /uninstall /force | Out-Host }
+        Write-Host ('Kalan AXDrop sanal karti: {0}' -f @(Get-NetAdapter -Name AXDrop -ErrorAction SilentlyContinue).Count)
+    }
     if ($AirDrop) {
         # Leave the system as it was: firewall rules and Wintun go again.
         & "$env:USERPROFILE\awdl-build\winawdl\scripts\airdrop-firewall.ps1" -Remove | Out-Host
