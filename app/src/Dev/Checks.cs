@@ -563,17 +563,17 @@ public static class Checks
     private static void Card()
     {
         const string store = """
-            <PnpUtil><Driver DriverName="oem66.inf"><OriginalName>winawdl_regproxy.inf</OriginalName>
-            <SignerName>winawdl driver (signed on this PC)</SignerName></Driver>
-            <Driver DriverName="oem70.inf"><OriginalName>winawdl_regproxy.inf</OriginalName>
-            <SignerName>winawdl driver signing (local test)</SignerName></Driver>
+            <PnpUtil><Driver DriverName="oem66.inf"><OriginalName>axprobe.inf</OriginalName>
+            <SignerName>axprobe driver (signed on this PC)</SignerName></Driver>
+            <Driver DriverName="oem70.inf"><OriginalName>axprobe.inf</OriginalName>
+            <SignerName>axprobe local test</SignerName></Driver>
             <Driver DriverName="oem92.inf"><OriginalName>netrtwlane6e.inf</OriginalName>
             <SignerName>Microsoft Windows Hardware Compatibility Publisher</SignerName></Driver></PnpUtil>
             """;
         Expect(WifiCard.OwnPackages(store) is ["oem66.inf"],
                "only the installed copy's own package counts as winawdl's, not the development one");
         Expect(WifiCard.OwnPackages("<PnpUtil />").Count == 0, "an empty driver store holds none of winawdl's");
-        Expect(WifiCard.PackageInf(@"C:\Program Files\winawdl") == @"C:\Program Files\winawdl\driver\winawdl_regproxy.inf",
+        Expect(WifiCard.PackageInf(@"C:\Program Files\winawdl") == @"C:\Program Files\winawdl\driver\axprobe.inf",
                "the installed copy's package is in its driver folder");
         string Card(string driver, string status) =>
             $"<PnpUtil><Device InstanceId=\"x\"><Status>{status}</Status><DriverName>{driver}</DriverName></Device></PnpUtil>";
@@ -710,7 +710,7 @@ public static class Checks
             var name = $"winawdl-check-{Environment.ProcessId}-{Guid.NewGuid():N}";
             using var stop = new EventWaitHandle(false, EventResetMode.ManualReset, @"Local\" + name);
             var clock = Stopwatch.StartNew();
-            var run = Task.Run(() => RadioSupervisor.Supervise(owner, name, radio, awdl, folder, card, @"C:\stand-in\winawdl_regproxy.inf",
+            var run = Task.Run(() => RadioSupervisor.Supervise(owner, name, radio, awdl, folder, card, @"C:\stand-in\axprobe.inf",
                                                                cardWait));
             during(stop);
             var code = run.Wait(TimeSpan.FromSeconds(30)) ? run.Result : -1;
@@ -763,7 +763,7 @@ public static class Checks
         // The Wi-Fi card: taken before the daemons start, given back once both have ended.
         static string Field(string json, string name) =>
             json.Length > 0 && JsonDocument.Parse(json).RootElement.TryGetProperty(name, out var value) ? value.GetString() ?? "" : "";
-        const string inf = @"C:\stand-in\winawdl_regproxy.inf";
+        const string inf = @"C:\stand-in\axprobe.inf";
         var card = new ScriptedCard();
         var stillRunning = -1;
         card.OnGiveBack = () => stillRunning = Process.GetProcessesByName("PING").Length;
@@ -838,6 +838,54 @@ public static class Checks
         });
         Expect(plain.Code == 0 && Field(plain.Ended, "wifi") == "untouched", "without a card to move, Wi-Fi is left untouched");
         Expect(Process.GetProcessesByName("PING").Length == 0, "and no daemon is left running after the card checks");
+
+        // The radio program is staged: it starts alone, the card is moved once it holds its memory,
+        // and the AWDL daemon starts once the radio program serves the card.
+        var powershell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
+        string Folder(string name)
+        {
+            var path = Path.Combine(logs, name);
+            if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
+            return Directory.CreateDirectory(path).FullName;
+        }
+        Daemon Staged(string pidFile, string script) => new("radio", powershell,
+            ["-NoProfile", "-Command", $"Set-Content '{pidFile}' $PID; {script}"], RadioSupervisor.MemoryLine, RadioSupervisor.ReadyLine);
+        bool Gone(string pidFile)
+        {
+            try { return Process.GetProcessById(int.Parse(File.ReadAllText(pidFile).Trim())).HasExited; }
+            catch (Exception error) when (error is ArgumentException or IOException or FormatException) { return true; }
+        }
+        const string slow = "[Console]::Out.WriteLine('MEMORY_READY'); Start-Sleep 2; [Console]::Out.WriteLine('RADIO_READY'); Start-Sleep 60";
+
+        var steps = Folder("staged");
+        card = new ScriptedCard();
+        var atTake = "";
+        card.OnTake = () => atTake = Written(Path.Combine(steps, "radio.log")) + (File.Exists(Path.Combine(steps, "awdld.log")) ? " AWDLD" : "");
+        var atAwdld = "";
+        var ordered = Supervised(Environment.ProcessId, Staged(Path.Combine(steps, "radio.pid"), slow), Forever("awdld"), stop =>
+        {
+            var waited = Stopwatch.StartNew();
+            while (waited.Elapsed.TotalSeconds < 40 && !File.Exists(Path.Combine(steps, "awdld.log"))) Thread.Sleep(50);
+            atAwdld = Written(Path.Combine(steps, "radio.log"));
+            stop.Set();
+        }, card, steps);
+        Expect(ordered.Code == 0 && atTake.Contains("MEMORY_READY") && !atTake.Contains("RADIO_READY") && !atTake.Contains("AWDLD")
+               && atAwdld.Contains("RADIO_READY") && card.Calls.SequenceEqual([$"take {inf}", "give back"]) && Gone(Path.Combine(steps, "radio.pid")),
+               $"staged: the card is taken after the radio holds its memory (not before, not after it serves), the AWDL daemon starts after it serves, exit {ordered.Code}");
+
+        steps = Folder("staged-refused");
+        card = new ScriptedCard { TakeFails = "The Wi-Fi card was not found." };
+        var stagedRefused = Supervised(Environment.ProcessId, Staged(Path.Combine(steps, "radio.pid"), slow), Forever("awdld"), _ => { }, card, steps);
+        Expect(stagedRefused.Code == 4 && Field(stagedRefused.Ended, "ended") == "card" && Gone(Path.Combine(steps, "radio.pid"))
+               && !File.Exists(Path.Combine(steps, "awdld.log")) && card.Calls.SequenceEqual([$"take {inf}"]),
+               $"staged: the card cannot be taken -> the radio program that was started ahead is stopped, no AWDL daemon, exit {stagedRefused.Code}");
+
+        steps = Folder("staged-no-memory");
+        card = new ScriptedCard();
+        var noMemory = Supervised(Environment.ProcessId, Staged(Path.Combine(steps, "radio.pid"), "exit 1"), Forever("awdld"), _ => { }, card, steps);
+        Expect(noMemory.Code == 3 && Field(noMemory.Ended, "ended") == "radio" && card.Calls.Count == 0 && Field(noMemory.Ended, "wifi") == "back"
+               && !File.Exists(Path.Combine(steps, "awdld.log")),
+               $"staged: the radio program ends before it holds its memory -> the card is never moved, exit {noMemory.Code}");
 
         // The elevated copy that the app starts moves the card in an installed copy only.
         var installedRoot = Directory.CreateDirectory(Path.Combine(logs, "installed-copy")).FullName;

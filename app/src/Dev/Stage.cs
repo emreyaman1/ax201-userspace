@@ -88,6 +88,8 @@ public sealed class ScriptedCard : ICard
     public List<string> Calls { get; } = [];
     /// <summary>Runs as the card is given back, to see what still runs at that moment.</summary>
     public Action? OnGiveBack { get; set; }
+    /// <summary>Runs as the card is taken, to see what runs and what has been said at that moment.</summary>
+    public Action? OnTake { get; set; }
     /// <summary>What Windows might throw instead of a CardException: pnputil missing, output that is not XML.</summary>
     public Exception? Breaks { get; set; }
     public bool HolderBreaks { get; set; }
@@ -97,6 +99,7 @@ public sealed class ScriptedCard : ICard
     public void Take(string inf)
     {
         Calls.Add($"take {inf}");
+        OnTake?.Invoke();
         if (Breaks is not null) throw Breaks;
         if (TakeFails is not null) throw new CardException(TakeFails);
         Now = CardHolder.Winawdl;

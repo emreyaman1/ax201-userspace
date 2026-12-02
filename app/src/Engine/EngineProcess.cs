@@ -21,7 +21,7 @@ public static class Repo
 
     /// <summary>Whether `root` is a clone being worked in, whose programs are
     /// built there, and not an installed copy.</summary>
-    public static bool IsSourceTree(string root) => File.Exists(Path.Combine(root, "scripts", "build-radio.ps1"));
+    public static bool IsSourceTree(string root) => File.Exists(Path.Combine(root, "src", "fwboot.c"));
 
     public static string DataFolder
     {

@@ -7,7 +7,13 @@ using Winawdl.Engine;
 
 namespace Winawdl.Radio;
 
-public sealed record Daemon(string Name, string Program, string[] Arguments);
+/// <summary>A program the supervisor runs. With MemoryLine or ReadyLine the radio program
+/// is staged: started first, the card moved to the driver only after it has printed
+/// MemoryLine (it holds the memory the card's driver would otherwise use up), and the
+/// next program started only after it has printed ReadyLine (it serves the card).
+/// Without both, the programs start together once the card is moved.</summary>
+public sealed record Daemon(string Name, string Program, string[] Arguments,
+                            string? MemoryLine = null, string? ReadyLine = null);
 
 /// <summary>The app started again with administrator rights and no window: it runs
 /// the radio daemon and the AWDL daemon, and stops both when the app asks, when
@@ -15,9 +21,14 @@ public sealed record Daemon(string Name, string Program, string[] Arguments);
 public static class RadioSupervisor
 {
     public const string Flag = "--radio";
-    public const string Channel = "44";
+    /// <summary>Channel 6 (2.4 GHz): the only one the AX201 radio program listens on for now.</summary>
+    public const string Channel = "6";
     public const string StatusFile = "radio.status";
+    /// <summary>What the radio program prints when it holds its memory, and when it serves the card.</summary>
+    public const string MemoryLine = "MEMORY_READY", ReadyLine = "RADIO_READY";
+    public const string FirmwareName = "iwlwifi-QuZ-a0-hr-b0-77.ucode";
     private const int InterruptWaitMs = 5000;
+    private static readonly TimeSpan MemoryWait = TimeSpan.FromSeconds(90), ReadyWait = TimeSpan.FromSeconds(150);
     private const int OwnLogLimitBytes = 64 * 1024;
 
     /// <summary>Where the daemons' output goes. The same for this elevated copy
@@ -27,8 +38,10 @@ public static class RadioSupervisor
         Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "winawdl", "logs");
 
     public static string RadioProgram(string root) =>
-        Found(root, @"radio\winawdl_radio.exe", @"build\radio\Release\winawdl_radio.exe");
+        Found(root, @"radio\fwboot.exe", @"build\radio\fwboot.exe");
     public static string AwdlProgram(string root) => Found(root, @"awdl\awdld.exe", @"build\awdl\awdld.exe");
+    /// <summary>Intel's firmware for the card, which the installer fetches (and checks) into the folder of the installed copy.</summary>
+    public static string Firmware(string root) => Path.Combine(root, "firmware", FirmwareName);
 
     /// <summary>A program where an installed copy keeps it, or else where a
     /// build of the repository leaves it.</summary>
@@ -44,9 +57,9 @@ public static class RadioSupervisor
         if (arguments.Length != 2 || !int.TryParse(arguments[0], out var owner) || Repo.Find() is not { } root)
             return 2;
         var (card, inf) = CardFor(root);
-        // The same two commands scripts\awdl-run.ps1 runs with its defaults.
+        // The radio program first and alone: it secures its memory, the card is moved, it serves the card, and only then the AWDL daemon starts.
         return Supervise(owner, arguments[1],
-                         new Daemon("radio", RadioProgram(root), [Channel]),
+                         new Daemon("radio", RadioProgram(root), [Firmware(root), "--service", Channel], MemoryLine, ReadyLine),
                          new Daemon("awdld", AwdlProgram(root), ["-c", Channel]),
                          LogFolder, card, inf);
     }
@@ -81,56 +94,130 @@ public static class RadioSupervisor
         var why = "";
         // Held from taking the card until it is back, so no other copy moves it meanwhile.
         IDisposable? moving = null;
+        var taken = false;
+        var notes = new List<string>();
+        using var job = Native.KillOnCloseJob();
+        // A process started by one that ignores Ctrl+C ignores it too, and what
+        // started this one may have: say plainly that it is not ignored here.
+        Native.SetConsoleCtrlHandler(IntPtr.Zero, false);
+        var running = new List<(Daemon Daemon, Process Process, StreamWriter Log, Func<string, bool> Said)>();
+
+        Func<string, bool> Start(Daemon daemon)
+        {
+            var (process, log, said) = Launch(daemon, logs);
+            Native.AssignProcessToJobObject(job, process.Handle);
+            running.Add((daemon, process, log, said));
+            return said;
+        }
+
+        // The AWDL daemon first: the radio daemon ends by itself when its client leaves.
+        void StopAll()
+        {
+            foreach (var (daemon, process, _, _) in Enumerable.Reverse(running))
+            {
+                if (!process.HasExited) notes.Add($"{daemon.Name}: {Interrupt(process)}");
+                if (process.WaitForExit(InterruptWaitMs)) continue;
+                notes.Add($"{daemon.Name}: still running {InterruptWaitMs} ms later, killed");
+                process.Kill();
+            }
+            foreach (var (_, process, log, _) in running)
+            {
+                process.WaitForExit();
+                lock (log) log.Dispose();
+            }
+            running.Clear();
+        }
+
+        // Waits for a line from a program just started: null once it is said, else what came first.
+        string? Await(Daemon daemon, Process process, Func<bool> said, TimeSpan limit)
+        {
+            var clock = Stopwatch.StartNew();
+            while (!said())
+            {
+                if (stop.WaitOne(0)) return "stopped";
+                if (owner.HasExited) return "owner";
+                if (process.HasExited) return daemon.Name;
+                if (clock.Elapsed > limit)
+                {
+                    notes.Add($"{daemon.Name}: not ready after {limit.TotalSeconds:0} s");
+                    return daemon.Name;
+                }
+                Thread.Sleep(100);
+            }
+            return null;
+        }
+
+        int Refuse(Exception error, bool half)
+        {
+            why = error.Message;
+            // A radio program started ahead of the card ends first, so that nothing holds the card.
+            StopAll();
+            // Half taken: it goes back before anything else is tried.
+            try
+            {
+                if (half && card!.Holder() == CardHolder.Winawdl) card.GiveBack();
+            }
+            catch (Exception)
+            {
+                wifi = "off";
+            }
+            moving?.Dispose();
+            File.AppendAllLines(Path.Combine(logs, "supervisor.log"),
+                                [$"{DateTime.Now:yyyy-MM-dd HH:mm:ss} the Wi-Fi card could not be taken: {why}"]);
+            Say(new() { ["step"] = "done", ["ended"] = "card", ["wifi"] = wifi, ["why"] = why });
+            return 4;
+        }
+
         if (card is not null)
         {
             Say(new() { ["step"] = "taking" });
             try
             {
                 moving = WifiCard.Lock(cardWait ?? WifiCard.WaitForOthers);
-                card.Take(inf);
             }
             catch (Exception error)
             {
-                why = error.Message;
-                // Half taken: it goes back before anything else is tried.
-                try
-                {
-                    if (moving is not null && card.Holder() == CardHolder.Winawdl) card.GiveBack();
-                }
-                catch (Exception)
-                {
-                    wifi = "off";
-                }
-                moving?.Dispose();
-                File.AppendAllLines(Path.Combine(logs, "supervisor.log"),
-                                    [$"{DateTime.Now:yyyy-MM-dd HH:mm:ss} the Wi-Fi card could not be taken: {why}"]);
-                Say(new() { ["step"] = "done", ["ended"] = "card", ["wifi"] = wifi, ["why"] = why });
-                return 4;
+                return Refuse(error, half: false);
             }
         }
 
-        using var job = Native.KillOnCloseJob();
-        // A process started by one that ignores Ctrl+C ignores it too, and what
-        // started this one may have: say plainly that it is not ignored here.
-        Native.SetConsoleCtrlHandler(IntPtr.Zero, false);
-        var running = new List<(Daemon Daemon, Process Process, StreamWriter Log)>();
-        string ended;
+        var staged = radio.MemoryLine is not null || radio.ReadyLine is not null;
+        string? ended = null;
         try
         {
-            foreach (var daemon in (Daemon[])[radio, awdl])
+            Func<string, bool>? said = null;
+            if (staged)
             {
-                var (process, log) = Launch(daemon, logs);
-                Native.AssignProcessToJobObject(job, process.Handle);
-                running.Add((daemon, process, log));
+                said = Start(radio);
+                if (radio.MemoryLine is { } memory)
+                    ended = Await(radio, running[0].Process, () => said(memory), MemoryWait);
             }
-            if (card is not null) Say(new() { ["step"] = "running" });
-            WaitHandle[] any = [stop, Waitable(owner), .. running.Select(one => Waitable(one.Process))];
-            ended = WaitHandle.WaitAny(any) switch
+            if (ended is null && card is not null)
             {
-                0 => "stopped",
-                1 => "owner",
-                var index => running[index - 2].Daemon.Name,
-            };
+                try
+                {
+                    card.Take(inf);
+                    taken = true;
+                }
+                catch (Exception error)
+                {
+                    return Refuse(error, half: true);
+                }
+            }
+            if (ended is null && staged && radio.ReadyLine is { } ready)
+                ended = Await(radio, running[0].Process, () => said!(ready), ReadyWait);
+            if (ended is null)
+            {
+                foreach (var daemon in staged ? (Daemon[])[awdl] : [radio, awdl]) Start(daemon);
+                if (card is not null) Say(new() { ["step"] = "running" });
+                WaitHandle[] any = [stop, Waitable(owner), .. running.Select(one => Waitable(one.Process))];
+                ended = WaitHandle.WaitAny(any) switch
+                {
+                    0 => "stopped",
+                    1 => "owner",
+                    var index => running[index - 2].Daemon.Name,
+                };
+            }
         }
         catch (Exception error) when (error is System.ComponentModel.Win32Exception or IOException)
         {
@@ -138,33 +225,24 @@ public static class RadioSupervisor
             File.AppendAllText(Path.Combine(logs, "radio.log"), error.Message + Environment.NewLine);
         }
 
-        // The AWDL daemon first: the radio daemon ends by itself when its client leaves.
-        var notes = new List<string> { $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} ended by: {ended}" };
-        foreach (var (daemon, process, _) in Enumerable.Reverse(running))
-        {
-            if (!process.HasExited) notes.Add($"{daemon.Name}: {Interrupt(process)}");
-            if (process.WaitForExit(InterruptWaitMs)) continue;
-            notes.Add($"{daemon.Name}: still running {InterruptWaitMs} ms later, killed");
-            process.Kill();
-        }
-        foreach (var (_, process, log) in running)
-        {
-            process.WaitForExit();
-            lock (log) log.Dispose();
-        }
+        notes.Insert(0, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} ended by: {ended}");
+        StopAll();
         // Nothing holds the card any more: only now can Windows have it back without a restart.
         if (card is not null)
         {
-            Say(new() { ["step"] = "giving" });
-            try
+            if (taken)
             {
-                card.GiveBack();
-                notes.Add("the Wi-Fi card: given back");
-            }
-            catch (Exception error)
-            {
-                (wifi, why) = ("off", error.Message);
-                notes.Add($"the Wi-Fi card: could not be given back: {why}");
+                Say(new() { ["step"] = "giving" });
+                try
+                {
+                    card.GiveBack();
+                    notes.Add("the Wi-Fi card: given back");
+                }
+                catch (Exception error)
+                {
+                    (wifi, why) = ("off", error.Message);
+                    notes.Add($"the Wi-Fi card: could not be given back: {why}");
+                }
             }
             moving?.Dispose();
         }
@@ -175,8 +253,10 @@ public static class RadioSupervisor
         return wifi == "off" ? 5 : ended is "stopped" or "owner" ? 0 : 3;
     }
 
-    private static (Process, StreamWriter) Launch(Daemon daemon, string logs)
+    private static (Process, StreamWriter, Func<string, bool>) Launch(Daemon daemon, string logs)
     {
+        // The lines a staged program is waited for with, once it has printed them.
+        var said = new HashSet<string>();
         var log = new StreamWriter(new FileStream(Path.Combine(logs, daemon.Name + ".log"), FileMode.Create,
                                                   FileAccess.Write, FileShare.ReadWrite))
         {
@@ -207,6 +287,10 @@ public static class RadioSupervisor
                 {
                 }
             }
+            // Counted as said only once it is in the log, so what waits for it can read the log.
+            var trimmed = line.Data.Trim();
+            if (trimmed.Length > 0 && (trimmed == daemon.MemoryLine || trimmed == daemon.ReadyLine))
+                lock (said) said.Add(trimmed);
         }
         process.OutputDataReceived += Write;
         process.ErrorDataReceived += Write;
@@ -221,7 +305,7 @@ public static class RadioSupervisor
         }
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
-        return (process, log);
+        return (process, log, line => { lock (said) return said.Contains(line); });
     }
 
     private static WaitHandle Waitable(Process process) =>

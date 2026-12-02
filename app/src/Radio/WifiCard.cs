@@ -7,13 +7,13 @@ using Microsoft.Win32;
 
 namespace Winawdl.Radio;
 
-/// <summary>Who has the RTL8852CE: Windows' Wi-Fi (its vendor's driver), or winawdl's driver.</summary>
+/// <summary>Who has the Intel AX201: Windows' Wi-Fi (its vendor's driver), or this app's driver.</summary>
 public enum CardHolder { Wifi, Winawdl, Missing }
 
 /// <summary>The cause, in the app's words, of a card that could not be moved.</summary>
 public sealed class CardException(string message) : Exception(message);
 
-/// <summary>The one Wi-Fi card, which winawdl's radio and Windows' Wi-Fi take turns with.</summary>
+/// <summary>The one Wi-Fi card, which this app's radio and Windows' Wi-Fi take turns with.</summary>
 public interface ICard
 {
     CardHolder Holder();
@@ -25,10 +25,10 @@ public interface ICard
 
 public static class WifiCard
 {
-    public const string HardwareId = @"PCI\VEN_10EC&DEV_C852";
+    public const string HardwareId = @"PCI\VEN_8086&DEV_43F0";
     /// <summary>The installed copy's certificate. The development package is signed by another and is never touched.</summary>
-    public const string Signer = "winawdl driver (signed on this PC)";
-    public const string InfName = "winawdl_regproxy.inf";
+    public const string Signer = "axprobe driver (signed on this PC)";
+    public const string InfName = "axprobe.inf";
 
     /// <summary>The entry point the startup task, the installers and the app's "Give Wi-Fi back" run.</summary>
     public const string GiveBackFlag = "--give-wifi-back";
