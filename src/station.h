@@ -62,6 +62,7 @@ static struct {
     ULONG deauths;                      /* deauthentication frames from the access point */
     BOOL use_tlc;                       /* the firmware chooses the rate of unicast data */
     USHORT ping_seq;
+    ULONG dbg_data, dbg_qos, dbg_htc, dbg_unparsed, dbg_arp, dbg_arp_replies;
     BOOL arp_asked;
     UCHAR arp_from_mac[6], arp_from_ip[4];
 } g_st;
@@ -131,6 +132,10 @@ static void HandleEthernet(const D11_PAYLOAD *p)
         NetParseArp(p->payload, p->payload_length, &arp)) {
         if (g_arp_sink != NULL) {
             g_arp_sink(arp.sender_ip, arp.sender_mac);
+        }
+        g_st.dbg_arp++;
+        if (arp.operation == 2) {
+            g_st.dbg_arp_replies++;
         }
         if (arp.operation == 2 && g_st.dhcp_seen &&
             memcmp(arp.sender_ip, g_st.router, 4) == 0) {
@@ -207,8 +212,25 @@ static void StationSink(const UCHAR *frame, ULONG length, int dbm, BOOL padded)
         g_st.aid = aid;
         return;
     }
-    if (D11ParseData(copy, n, g_st.target.bssid, &payload)) {
-        HandleEthernet(&payload);
+    {
+        BOOL data = (copy[0] & 0x0c) == 0x08 && !(copy[0] & 0x40) && n >= 24 &&
+                    (copy[1] & 3) == D11_FROM_DS &&
+                    memcmp(copy + 10, g_st.target.bssid, 6) == 0;
+
+        if (data) {
+            g_st.dbg_data++;
+            if (copy[0] & 0x80) {
+                g_st.dbg_qos++;
+            }
+            if (copy[1] & 0x80) {
+                g_st.dbg_htc++;
+            }
+        }
+        if (D11ParseData(copy, n, g_st.target.bssid, &payload)) {
+            HandleEthernet(&payload);
+        } else if (data) {
+            g_st.dbg_unparsed++;
+        }
     }
 }
 
@@ -639,7 +661,15 @@ static BOOL JoinAndTalk(const BOOT *boot)
     /* The router's hardware address, then a ping to it. */
     for (attempt = 0; attempt < 5 && !RouterKnown(); attempt++) {
         SendArp(boot, 1, broadcast, zero, g_st.router);
+        printf("  ARP istegi gonderildi: firmware durumu 0x%02lx\n", g_tx.last_status);
         WaitUntil(boot, 800, RouterKnown);
+    }
+    if (!g_st.have_router_mac) {
+        printf("  ARP ayrintisi: AP'den %lu veri cercevesi (QoS %lu, HTC %lu, cozulemeyen %lu), "
+               "ARP mesaji %lu (cevap %lu), yonlendirici ayni alt agda: %s\n",
+               g_st.dbg_data, g_st.dbg_qos, g_st.dbg_htc, g_st.dbg_unparsed,
+               g_st.dbg_arp, g_st.dbg_arp_replies,
+               ((NetBe32(g_st.router) ^ NetBe32(g_st.ip)) & NetBe32(g_st.dhcp.mask)) == 0 ? "evet" : "HAYIR");
     }
     printf("Yonlendiricinin adresi (ARP): %s\n",
            g_st.have_router_mac ? "ogrenildi" : "OGRENILEMEDI");
