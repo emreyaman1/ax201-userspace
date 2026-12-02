@@ -1,6 +1,6 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-                    xmlns:t="clr-namespace:Winawdl.Theme">
+                    xmlns:t="clr-namespace:Axdrop.Theme">
 
   <!-- The typeface and the icons Windows itself is drawn with; see app/DESIGN.md. -->
   <FontFamily x:Key="FontText">Segoe UI Variable Text, Segoe UI</FontFamily>

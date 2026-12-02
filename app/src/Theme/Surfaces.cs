@@ -3,7 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
 
-namespace Winawdl.Theme;
+namespace Axdrop.Theme;
 
 /// <summary>A surface that stands above the table: it casts a shadow, rises a
 /// little under the pointer and sinks when pressed.</summary>

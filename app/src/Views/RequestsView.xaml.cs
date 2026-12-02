@@ -5,11 +5,11 @@ using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
-using Winawdl.Model;
-using Winawdl.Shell;
-using Winawdl.Theme;
+using Axdrop.Model;
+using Axdrop.Shell;
+using Axdrop.Theme;
 
-namespace Winawdl.Views;
+namespace Axdrop.Views;
 
 /// <summary>The requests that wait for an answer, as cards with Accept and Decline.</summary>
 public partial class RequestsView : UserControl
@@ -66,7 +66,7 @@ public sealed class RequestWindow : Window
     {
         _model = model;
         _inFront = inFront;
-        Title = "winawdl requests";
+        Title = "axdrop requests";
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
         Background = Brushes.Transparent;

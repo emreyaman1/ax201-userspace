@@ -1,7 +1,7 @@
-<UserControl x:Class="Winawdl.Views.MainView"
+<UserControl x:Class="Axdrop.Views.MainView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:t="clr-namespace:Winawdl.Theme"
+             xmlns:t="clr-namespace:Axdrop.Theme"
              x:Name="Root" Focusable="False" AllowDrop="True"
              Background="{DynamicResource Table}" Foreground="{DynamicResource Ink}"
              FontFamily="{StaticResource FontText}" FontSize="14"
@@ -427,7 +427,7 @@
                 <StackPanel>
                   <TextBlock Text="Show requests and arrivals on screen" TextWrapping="Wrap" />
                   <TextBlock Style="{StaticResource Soft}"
-                             Text="As cards in the corner, while winawdl is not the window in front." />
+                             Text="As cards in the corner, while axdrop is not the window in front." />
                 </StackPanel>
               </CheckBox>
 
@@ -436,7 +436,7 @@
                 <StackPanel>
                   <TextBlock Text="Keep receiving when the window is closed" TextWrapping="Wrap" />
                   <TextBlock Style="{StaticResource Soft}"
-                             Text="winawdl stays in the notification area. Quit it from its icon there." />
+                             Text="axdrop stays in the notification area. Quit it from its icon there." />
                 </StackPanel>
               </CheckBox>
             </StackPanel>

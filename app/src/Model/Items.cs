@@ -2,7 +2,7 @@ using System.IO;
 using System.Windows.Input;
 using System.Windows.Media;
 
-namespace Winawdl.Model;
+namespace Axdrop.Model;
 
 /// <summary>Works out a transfer's speed from the last couple of seconds of it.</summary>
 public sealed class RateMeter

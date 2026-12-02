@@ -2,7 +2,7 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Windows.Input;
 
-namespace Winawdl.Model;
+namespace Axdrop.Model;
 
 public abstract class Observable : INotifyPropertyChanged
 {

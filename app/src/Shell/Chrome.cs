@@ -3,9 +3,9 @@ using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using Winawdl.Theme;
+using Axdrop.Theme;
 
-namespace Winawdl.Shell;
+namespace Axdrop.Shell;
 
 /// <summary>Makes Windows draw the title bar in the table's color, so the window
 /// is one surface with the system's own buttons on it.</summary>

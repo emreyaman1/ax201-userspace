@@ -1,6 +1,6 @@
-using Winawdl.Model;
+using Axdrop.Model;
 
-namespace Winawdl.Shell;
+namespace Axdrop.Shell;
 
 /// <summary>Quit from the notification area. While the radio has the Wi-Fi card, the app
 /// stays there, its window hidden, until Wi-Fi is back; if Wi-Fi cannot be given back, it

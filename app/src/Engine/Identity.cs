@@ -2,7 +2,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 
-namespace Winawdl.Engine;
+namespace Axdrop.Engine;
 
 /// <summary>The certificate the receiver and the sender present. The engine
 /// would make it with OpenSSL, which a PC that only installed the app may not

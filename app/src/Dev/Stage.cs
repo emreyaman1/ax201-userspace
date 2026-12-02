@@ -6,13 +6,13 @@ using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
-using Winawdl.Model;
-using Winawdl.Radio;
-using Winawdl.Shell;
-using Winawdl.Theme;
-using Winawdl.Views;
+using Axdrop.Model;
+using Axdrop.Radio;
+using Axdrop.Shell;
+using Axdrop.Theme;
+using Axdrop.Views;
 
-namespace Winawdl.Dev;
+namespace Axdrop.Dev;
 
 /// <summary>An engine that says what a test tells it to and keeps what it was told.</summary>
 public sealed class ScriptedEngine : IEngine
@@ -102,7 +102,7 @@ public sealed class ScriptedCard : ICard
         OnTake?.Invoke();
         if (Breaks is not null) throw Breaks;
         if (TakeFails is not null) throw new CardException(TakeFails);
-        Now = CardHolder.Winawdl;
+        Now = CardHolder.Axdrop;
     }
 
     public void GiveBack()
@@ -448,7 +448,7 @@ public static class Stage
         var theme = Program.Dress(app);
         Motion.Reduced = true;
         var blue = Rgb.Hex("#0078D4");
-        var files = SampleFiles(Path.Combine(Path.GetTempPath(), "winawdl-readme-files"));
+        var files = SampleFiles(Path.Combine(Path.GetTempPath(), "axdrop-readme-files"));
 
         theme.Apply(Palette.Night(blue));
         var world = NewWorld(app.Dispatcher);
@@ -596,7 +596,7 @@ public static class Stage
     {
         var caption = new TextBlock
         {
-            Text = "winawdl", FontSize = 12, Margin = new Thickness(16, 0, 0, 0),
+            Text = "axdrop", FontSize = 12, Margin = new Thickness(16, 0, 0, 0),
             VerticalAlignment = VerticalAlignment.Center,
         };
         caption.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
@@ -665,7 +665,7 @@ public static class Stage
 
     private static readonly int[] IconSizes = [16, 20, 24, 32, 40, 48, 64, 256];
 
-    /// <summary>Writes app\winawdl.ico from the drawing in AppIcon: run again
+    /// <summary>Writes app\axdrop.ico from the drawing in AppIcon: run again
     /// after the drawing changes, then rebuild.</summary>
     public static void WriteIcon(string path)
     {
@@ -751,7 +751,7 @@ public static class Stage
         {
             dc.DrawRectangle(light.Brush(light.Table), null, new Rect(0, 0, width, height));
             dc.DrawImage(AppIcon.Draw(256, Colors.White, AppIcon.Ground), new Rect(128, 192, 256, 256));
-            dc.DrawText(Line("winawdl", "Segoe UI Variable Display, Segoe UI", 116, FontWeights.SemiBold, light.Ink),
+            dc.DrawText(Line("axdrop", "Segoe UI Variable Display, Segoe UI", 116, FontWeights.SemiBold, light.Ink),
                         new Point(440, 176));
             dc.DrawText(Line("AirDrop and AWDL on Windows,", "Segoe UI Variable Text, Segoe UI", 40,
                              FontWeights.Normal, light.InkSoft), new Point(446, 326));

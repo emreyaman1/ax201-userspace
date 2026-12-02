@@ -7,14 +7,14 @@ using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Documents;
-using Winawdl.Engine;
-using Winawdl.Model;
-using Winawdl.Radio;
-using Winawdl.Shell;
-using Winawdl.Theme;
-using Winawdl.Views;
+using Axdrop.Engine;
+using Axdrop.Model;
+using Axdrop.Radio;
+using Axdrop.Shell;
+using Axdrop.Theme;
+using Axdrop.Views;
 
-namespace Winawdl.Dev;
+namespace Axdrop.Dev;
 
 /// <summary>The checks that need neither a radio nor the engine: the colors'
 /// contrast for any accent, the wording, what each state of the radio and the
@@ -208,7 +208,7 @@ public static class Checks
         // The engine, each way it can be missing.
         foreach (var (why, detail, title) in new[]
                  {
-                     ("no_python", "", "Python was not found"), ("no_engine", "", "winawdl's files are incomplete"),
+                     ("no_python", "", "Python was not found"), ("no_engine", "", "axdrop's files are incomplete"),
                      ("no_certificate", "OpenSSL not found", "No certificate could be made"),
                      ("ended", "", "The AirDrop engine stopped"),
                  })
@@ -232,14 +232,14 @@ public static class Checks
         world = Stage.NewWorld(app.Dispatcher);
         view = Show(world);
         model = world.Model;
-        var copied = Stage.SampleFiles(Path.Combine(Path.GetTempPath(), "winawdl-check-files"));
+        var copied = Stage.SampleFiles(Path.Combine(Path.GetTempPath(), "axdrop-check-files"));
         world.Desk.Picked = copied[..2];
         model.Paste.Execute(null);
         Expect(model.Held.Count == 2, "the command behind Ctrl+V takes the files on the clipboard in hand (the keys were not pressed)");
         model.ClearHeld.Execute(null);
         world.Engine.Say(new { @event = "link", up = true });
         world.Engine.Say(new { @event = "peer", id = "a", name = "Stand-in iPhone", model = "iPhone14,2" });
-        var files = Stage.SampleFiles(Path.Combine(Path.GetTempPath(), "winawdl-check-files"));
+        var files = Stage.SampleFiles(Path.Combine(Path.GetTempPath(), "axdrop-check-files"));
         world.Desk.Picked = files[..2];
         Expect(Press(view, "Stand-in iPhone") && model.Held.Count == 2 && world.Engine.Told.Last().Contains("\"do\":\"send\""),
                "press a device with nothing in hand -> files are chosen and sent to it in one go");
@@ -270,7 +270,7 @@ public static class Checks
         world.Engine.Say(new { @event = "asked", id = "r3", sender = "Stand-in iPhone", files = new[] { new { name = "IMG_1.pvt", size = 0, type = "com.apple.private.live-photo-bundle" } }, links = 0, total = 0, waits = true });
         Expect(model.Incoming[0].Headline == "Stand-in iPhone wants to send you a photo" && model.Incoming[0].Detail == "IMG_1",
                $"a Live Photo is asked about -> \"{model.Incoming[0].Headline}\", \"{model.Incoming[0].Detail}\"");
-        var shelf = Path.Combine(Path.GetTempPath(), "winawdl-check-files");
+        var shelf = Path.Combine(Path.GetTempPath(), "axdrop-check-files");
         world.Engine.Say(new
         {
             @event = "stored", id = "r3", folder = shelf, names = new[] { "IMG_1.MOV", "IMG_1.jpg", "note.txt" },
@@ -316,7 +316,7 @@ public static class Checks
         world.Radio.Become(RadioPhase.GivingBack);
         Expect(model.Across == Across.RadioOff && model.PanelTitle == "Giving Wi-Fi back" && !model.PanelHasAction
                && model.PanelBody == "The radio has stopped. The Wi-Fi card is going back to Windows."
-               && model.TrayText == "winawdl\nGiving Wi-Fi back",
+               && model.TrayText == "axdrop\nGiving Wi-Fi back",
                $"giving it back -> \"{model.PanelTitle}\": \"{model.PanelBody}\", icon \"{model.TrayText.Replace("\n", " / ")}\"");
         var starts = world.Radio.Starts;
         model.RadioOn = true;
@@ -325,7 +325,7 @@ public static class Checks
         Expect(model.Across == Across.RadioProblem && model.PanelTitle == "Wi-Fi is still off"
                && model.PanelBody == "Windows wants a restart to finish giving Wi-Fi back. Restarting the PC also gives it back."
                && model.PanelActionLabel == "Give Wi-Fi back" && model.PanelAsksWindows && !model.PanelHasLog
-               && model.TrayText == "winawdl\nWi-Fi is still off",
+               && model.TrayText == "axdrop\nWi-Fi is still off",
                $"Wi-Fi left off -> \"{model.PanelTitle}\": \"{model.PanelBody}\", press \"{model.PanelActionLabel}\" with the shield");
         Expect(Press(view, "Give Wi-Fi back") && world.Radio.GiveBacks == 1, "Give Wi-Fi back -> Windows is asked to give the card back");
 
@@ -486,18 +486,18 @@ public static class Checks
         Expect(!window.IsVisible && !model.HasRequests, "the sender stops waiting -> the card window goes by itself");
 
         // What arrived, said on a card that leads to it.
-        var shelf = Path.Combine(Path.GetTempPath(), "winawdl-check-files");
+        var shelf = Path.Combine(Path.GetTempPath(), "axdrop-check-files");
         world.Engine.Say(new { @event = "stored", id = "r1", folder = shelf, names = Array.Empty<string>() });
         var arrivals = new List<ArrivalModel>();
         model.Arrived += arrivals.Add;
         world.Engine.Say(Ask("r3", "Stand-in iPhone", "iPhone14,2", waits: false));
         world.Engine.Say(new { @event = "incoming", id = "r3", done = 2, total = 5 });
-        Expect(model.TrayText == "winawdl\nStand-in iPhone is sending you a photo: 40% of 5 bytes",
+        Expect(model.TrayText == "axdrop\nStand-in iPhone is sending you a photo: 40% of 5 bytes",
                $"the notification area icon says what is arriving and how far along: \"{model.TrayText.Replace("\n", " / ")}\"");
         world.Engine.Say(new { @event = "stored", id = "r3", folder = shelf, names = new[] { "IMG_1.jpg" } });
         Expect(arrivals is [{ Headline: "Stand-in iPhone sent you a photo", Single: true, PressLabel: "Open" }]
                && arrivals[0].Detail.StartsWith("IMG_1.jpg"), $"one file stored -> \"{arrivals.LastOrDefault()?.Headline}\", \"{arrivals.LastOrDefault()?.Detail}\"");
-        Expect(model.TrayText == "winawdl\nNot visible yet", $"with nothing moving the icon says how visible this PC is: \"{model.TrayText.Replace("\n", " / ")}\"");
+        Expect(model.TrayText == "axdrop\nNot visible yet", $"with nothing moving the icon says how visible this PC is: \"{model.TrayText.Replace("\n", " / ")}\"");
         var said = window.Announce(arrivals[0]);
         Stage.Pump(app.Dispatcher, 80);
         Expect(said == announced && (!said || window.IsVisible && model.Arrivals.Count == 1),
@@ -533,11 +533,11 @@ public static class Checks
         world.Engine.Say(new { @event = "peer", id = "a", name = "Stand-in iPad", model = "iPad13,1" });
         model.Hold(held[..2]);
         model.SendTo(model.Peers[0]);
-        Expect(model.TrayText == "winawdl\nWaiting for Stand-in iPad to accept", $"a send that waits: \"{model.TrayText.Replace("\n", " / ")}\"");
+        Expect(model.TrayText == "axdrop\nWaiting for Stand-in iPad to accept", $"a send that waits: \"{model.TrayText.Replace("\n", " / ")}\"");
         world.Engine.Say(new { @event = "send", id = "s1", state = "sending", done = 50, total = 200 });
-        Expect(model.TrayText == "winawdl\nSending to Stand-in iPad: 25% of 200 bytes", $"a send under way: \"{model.TrayText.Replace("\n", " / ")}\"");
+        Expect(model.TrayText == "axdrop\nSending to Stand-in iPad: 25% of 200 bytes", $"a send under way: \"{model.TrayText.Replace("\n", " / ")}\"");
         world.Engine.Say(new { @event = "send", id = "s1", state = "sent" });
-        Expect(model.TrayText == "winawdl\nSent 2 files to Stand-in iPad", $"a send that got through: \"{model.TrayText.Replace("\n", " / ")}\"");
+        Expect(model.TrayText == "axdrop\nSent 2 files to Stand-in iPad", $"a send that got through: \"{model.TrayText.Replace("\n", " / ")}\"");
         world.Engine.Say(Ask("r5", new string('n', 200), "iPhone14,2"));
         Expect(model.TrayText.Length == TableModel.MostTrayText && model.TrayText.EndsWith('…'),
                "a line too long for Windows is cut where Windows would cut it");
@@ -571,17 +571,17 @@ public static class Checks
             <SignerName>Microsoft Windows Hardware Compatibility Publisher</SignerName></Driver></PnpUtil>
             """;
         Expect(WifiCard.OwnPackages(store) is ["oem66.inf"],
-               "only the installed copy's own package counts as winawdl's, not the development one");
-        Expect(WifiCard.OwnPackages("<PnpUtil />").Count == 0, "an empty driver store holds none of winawdl's");
-        Expect(WifiCard.PackageInf(@"C:\Program Files\winawdl") == @"C:\Program Files\winawdl\driver\axprobe.inf",
+               "only the installed copy's own package counts as axdrop's, not the development one");
+        Expect(WifiCard.OwnPackages("<PnpUtil />").Count == 0, "an empty driver store holds none of axdrop's");
+        Expect(WifiCard.PackageInf(@"C:\Program Files\axdrop") == @"C:\Program Files\axdrop\driver\axprobe.inf",
                "the installed copy's package is in its driver folder");
         string Card(string driver, string status) =>
             $"<PnpUtil><Device InstanceId=\"x\"><Status>{status}</Status><DriverName>{driver}</DriverName></Device></PnpUtil>";
-        Expect(WifiCard.HolderFrom(Card("oem66.inf", "Started"), store) == CardHolder.Winawdl
+        Expect(WifiCard.HolderFrom(Card("oem66.inf", "Started"), store) == CardHolder.Axdrop
                && WifiCard.HolderFrom(Card("oem70.inf", "Started"), store) == CardHolder.Wifi
                && WifiCard.HolderFrom(Card("oem92.inf", "Started"), store) == CardHolder.Wifi
                && WifiCard.HolderFrom("<PnpUtil />", store) == CardHolder.Missing,
-               "the card is winawdl's only on the installed copy's package; no device is a missing card");
+               "the card is axdrop's only on the installed copy's package; no device is a missing card");
         Expect(WifiCard.StartedWithWifi(Card("oem92.inf", "Started"), store)
                && !WifiCard.StartedWithWifi(Card("oem92.inf", "Problem"), store)
                && !WifiCard.StartedWithWifi(Card("oem66.inf", "Started"), store),
@@ -605,18 +605,18 @@ public static class Checks
                "no adapter that is gone left any -> nothing is brought back, and the current one is never copied onto itself");
 
         // --give-wifi-back, as the startup task, the installer and the app's press run it.
-        var logs = Path.Combine(Path.GetTempPath(), $"winawdl-check-wifi-{Environment.ProcessId}");
+        var logs = Path.Combine(Path.GetTempPath(), $"axdrop-check-wifi-{Environment.ProcessId}");
         Directory.CreateDirectory(logs);
         string Last() => File.ReadAllLines(Path.Combine(logs, "wifi.log")).Last();
-        var held = new ScriptedCard { Now = CardHolder.Winawdl };
+        var held = new ScriptedCard { Now = CardHolder.Axdrop };
         Expect(WifiCard.GiveBackNow(held, logs) == 0 && held.Calls is ["give back"] && Last().EndsWith("gave Wi-Fi back"),
-               $"winawdl's driver has the card -> it is given back: \"{Last()}\"");
+               $"axdrop's driver has the card -> it is given back: \"{Last()}\"");
         var free = new ScriptedCard { Now = CardHolder.Wifi };
         var none = new ScriptedCard { Now = CardHolder.Missing };
         Expect(WifiCard.GiveBackNow(free, logs) == 0 && free.Calls.Count == 0
                && WifiCard.GiveBackNow(none, logs) == 0 && none.Calls.Count == 0,
                "Wi-Fi already has the card, or there is none -> nothing is done");
-        var failing = new ScriptedCard { Now = CardHolder.Winawdl, GiveBackFails = "x" };
+        var failing = new ScriptedCard { Now = CardHolder.Axdrop, GiveBackFails = "x" };
         Expect(WifiCard.GiveBackNow(failing, logs) == 1 && Last().EndsWith("could not give Wi-Fi back: x"),
                $"it cannot be given back -> exit 1, and the log says why: \"{Last()}\"");
         var unreadable = new ScriptedCard { HolderBreaks = true };
@@ -624,15 +624,15 @@ public static class Checks
                $"Windows cannot even say who has the card -> exit 1, and the log says why: \"{Last()}\"");
         using (var other = new Hold())
         {
-            var waiting = new ScriptedCard { Now = CardHolder.Winawdl };
+            var waiting = new ScriptedCard { Now = CardHolder.Axdrop };
             Expect(WifiCard.GiveBackNow(waiting, logs, TimeSpan.FromSeconds(1)) == 1 && waiting.Calls.Count == 0
-                   && Last().EndsWith("Another winawdl is still moving the Wi-Fi card. Try again in a moment."),
+                   && Last().EndsWith("Another axdrop is still moving the Wi-Fi card. Try again in a moment."),
                    $"another copy is moving the card -> it is left alone: \"{Last()}\"");
         }
         Directory.Delete(logs, recursive: true);
     }
 
-    /// <summary>How the app reads the elevated copy's radio.status, and a card left with winawdl.</summary>
+    /// <summary>How the app reads the elevated copy's radio.status, and a card left with axdrop.</summary>
     private static void RadioWatch(Application app)
     {
         Expect(RadioControl.During("""{"step":"taking"}""") == RadioPhase.TakingCard
@@ -649,10 +649,10 @@ public static class Checks
                && RadioControl.Ended("""{"step":"done","ended":"owner","wifi":"untouched","why":""}""", false) == (RadioPhase.Off, "")
                && RadioControl.Ended("""{"step":"done","ended":"radio","wifi":"back","why":""}""", false) == (RadioPhase.Failed, ""),
                "a stop that was asked for is off; a daemon that ended by itself is a failure, as before");
-        var left = new RadioControl(app.Dispatcher, null, new ScriptedCard { Now = CardHolder.Winawdl });
+        var left = new RadioControl(app.Dispatcher, null, new ScriptedCard { Now = CardHolder.Axdrop });
         Expect(left.Phase == RadioPhase.WifiLeftOff && left.SwapsCard
                && left.LastLine == "Wi-Fi was left off when the radio last stopped.",
-               "the app starts and winawdl's driver still has the card -> it says Wi-Fi was left off");
+               "the app starts and axdrop's driver still has the card -> it says Wi-Fi was left off");
         var fine = new RadioControl(app.Dispatcher, null, new ScriptedCard { Now = CardHolder.Wifi });
         var clone = new RadioControl(app.Dispatcher, null);
         Expect(fine.Phase == RadioPhase.Off && !clone.SwapsCard && clone.Phase == RadioPhase.Off,
@@ -662,17 +662,17 @@ public static class Checks
 
         // The radio's copy ended without saying it gave the card back (killed, crashed): the card itself is asked.
         var held = new RadioControl(app.Dispatcher, null, new ScriptedCard { Now = CardHolder.Wifi });
-        var heldCard = new ScriptedCard { Now = CardHolder.Winawdl };
+        var heldCard = new ScriptedCard { Now = CardHolder.Axdrop };
         var killed = new RadioControl(app.Dispatcher, null, new ScriptedCard()) { };
         Expect(new RadioControl(app.Dispatcher, null, heldCard).AfterExit("""{"step":"giving"}""", true).Phase == RadioPhase.WifiLeftOff
                && new RadioControl(app.Dispatcher, null, heldCard).AfterExit("", false).Phase == RadioPhase.WifiLeftOff,
-               "the radio's copy ends before saying it is done, and winawdl's driver still has the card -> Wi-Fi is still off");
+               "the radio's copy ends before saying it is done, and axdrop's driver still has the card -> Wi-Fi is still off");
         Expect(held.AfterExit("""{"step":"giving"}""", true).Phase == RadioPhase.Off
                && killed.AfterExit("""{"step":"done","ended":"stopped","wifi":"back","why":""}""", true).Phase == RadioPhase.Off,
                "it ends with Wi-Fi holding the card, or says it is done -> as before");
     }
 
-    /// <summary>Another copy of winawdl in the middle of moving the card.</summary>
+    /// <summary>Another copy of axdrop in the middle of moving the card.</summary>
     private sealed class Hold : IDisposable
     {
         private readonly ManualResetEventSlim _held = new(), _release = new();
@@ -707,7 +707,7 @@ public static class Checks
                                                             ICard? card = null, string? where = null, TimeSpan? cardWait = null)
         {
             var folder = where ?? logs;
-            var name = $"winawdl-check-{Environment.ProcessId}-{Guid.NewGuid():N}";
+            var name = $"axdrop-check-{Environment.ProcessId}-{Guid.NewGuid():N}";
             using var stop = new EventWaitHandle(false, EventResetMode.ManualReset, @"Local\" + name);
             var clock = Stopwatch.StartNew();
             var run = Task.Run(() => RadioSupervisor.Supervise(owner, name, radio, awdl, folder, card, @"C:\stand-in\axprobe.inf",
@@ -917,7 +917,7 @@ public static class Checks
             var busy = Supervised(Environment.ProcessId, Forever("radio"), Forever("awdld"), _ => { }, card, untaken,
                                   TimeSpan.FromSeconds(1));
             Expect(busy.Code == 4 && card.Calls.Count == 0
-                   && Field(busy.Ended, "why") == "Another winawdl is still moving the Wi-Fi card. Try again in a moment.",
+                   && Field(busy.Ended, "why") == "Another axdrop is still moving the Wi-Fi card. Try again in a moment.",
                    $"another copy is moving the card -> this one does not touch it: \"{Field(busy.Ended, "why")}\"");
         }
         Expect(Process.GetProcessesByName("PING").Length == 0, "and no daemon is left running after the broken cards");

@@ -4,7 +4,7 @@ using System.Reflection;
 using System.Text.Json;
 using System.Windows.Input;
 
-namespace Winawdl.Model;
+namespace Axdrop.Model;
 
 /// <summary>What fills the far side of the table.</summary>
 public enum Across { EngineDown, RadioOff, RadioStarting, RadioProblem, Nearby }
@@ -13,7 +13,7 @@ public enum Across { EngineDown, RadioOff, RadioStarting, RadioProblem, Nearby }
 /// want to send, and the files on this side.</summary>
 public sealed class TableModel : Observable
 {
-    public const string Project = "https://github.com/raph559/winawdl";
+    public const string Project = "https://github.com/raph559/axdrop";
     private const int MostReceived = 24;
     public const int MostTrayText = 127;
     private static readonly TimeSpan SentShownFor = TimeSpan.FromSeconds(4);
@@ -92,7 +92,7 @@ public sealed class TableModel : Observable
     public event Action<ArrivalModel>? Arrived;
 
     public string Version { get; } =
-        "winawdl " + (Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "");
+        "axdrop " + (Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "");
 
     public string Name => _settings.Name ?? Environment.MachineName;
     public string Folder => _settings.Folder ??
@@ -170,7 +170,7 @@ public sealed class TableModel : Observable
             RadioPhase.WifiLeftOff => $"{_radio.LastLine} Restarting the PC also gives it back.",
             RadioPhase.NotBuilt => _radio.FromSource
                 ? "Run scripts\\build-radio.ps1 and scripts\\build-awdl.ps1 in the repository, then try again."
-                : "This copy of winawdl is incomplete. Install it again.",
+                : "This copy of axdrop is incomplete. Install it again.",
             _ => _radio.LastLine.Length > 0 ? _radio.LastLine : "It left nothing in its log.",
         },
         _ => _radio.Phase switch
@@ -241,7 +241,7 @@ public sealed class TableModel : Observable
         if (_radioNotice.Length > 0) notices.Add(_radioNotice);
         if (_linkUp && !_receiving && _receivingProblem == "port_held")
             notices.Add("Another program is already receiving AirDrop on this PC. Close it "
-                        + "(scripts\\airdrop-receive.ps1 in a terminal) and winawdl takes over.");
+                        + "(scripts\\airdrop-receive.ps1 in a terminal) and axdrop takes over.");
         else if (_linkUp && !_receiving && _receivingProblem.Length > 0)
             notices.Add($"Receiving could not start: {_receivingProblem}");
         if (_looking && !_beaconOn)
@@ -285,9 +285,9 @@ public sealed class TableModel : Observable
         (_engineProblem, _engineDetail) = why switch
         {
             "no_python" => ("Python was not found",
-                            "The part of winawdl that speaks AirDrop runs on Python 3.10 or newer. "
+                            "The part of axdrop that speaks AirDrop runs on Python 3.10 or newer. "
                             + "Install it from python.org, then start it again."),
-            "no_engine" => ("winawdl's files are incomplete",
+            "no_engine" => ("axdrop's files are incomplete",
                             "The airdrop folder of the repository was not found above the folder "
                             + "this app runs from."),
             "no_certificate" => ("No certificate could be made", detail),
@@ -713,7 +713,7 @@ public sealed class TableModel : Observable
                     RadioPhase.WifiLeftOff => "Wi-Fi is still off",
                     _ => Presence,
                 });
-            var text = "winawdl\n" + string.Join("\n", lines);
+            var text = "axdrop\n" + string.Join("\n", lines);
             // Windows cuts what it shows there at 127 characters.
             return text.Length <= MostTrayText ? text : text[..(MostTrayText - 1)] + "…";
         }

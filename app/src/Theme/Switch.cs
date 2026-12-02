@@ -3,7 +3,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Shapes;
 
-namespace Winawdl.Theme;
+namespace Axdrop.Theme;
 
 /// <summary>An on/off switch whose thumb slides, or jumps when Windows has
 /// animation effects turned off.</summary>

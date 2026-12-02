@@ -3,9 +3,9 @@ using System.IO;
 using System.Text;
 using System.Text.Json;
 using System.Windows.Threading;
-using Winawdl.Model;
+using Axdrop.Model;
 
-namespace Winawdl.Engine;
+namespace Axdrop.Engine;
 
 /// <summary>Where the project's files are, seen from the running app.</summary>
 public static class Repo
@@ -28,7 +28,7 @@ public static class Repo
         get
         {
             var folder = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "winawdl");
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "axdrop");
             Directory.CreateDirectory(folder);
             return folder;
         }

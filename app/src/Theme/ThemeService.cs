@@ -3,7 +3,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Win32;
 
-namespace Winawdl.Theme;
+namespace Axdrop.Theme;
 
 /// <summary>Reads light or dark, the accent and the contrast setting from Windows,
 /// and keeps the app's resources in step with them.</summary>

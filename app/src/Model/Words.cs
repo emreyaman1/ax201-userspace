@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.IO;
 
-namespace Winawdl.Model;
+namespace Axdrop.Model;
 
 public enum DeviceKind { Other, Phone, Tablet, Computer }
 

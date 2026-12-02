@@ -4,9 +4,9 @@ using System.IO;
 using System.Text;
 using System.Text.Json;
 using System.Windows.Threading;
-using Winawdl.Model;
+using Axdrop.Model;
 
-namespace Winawdl.Radio;
+namespace Axdrop.Radio;
 
 /// <summary>Starts and stops the radio from the app, which itself has no
 /// administrator rights: it starts a second copy of itself that asks Windows
@@ -28,7 +28,7 @@ public sealed class RadioControl : IRadio
     private EventWaitHandle? _stop;
     private int _starts;
 
-    /// <summary>With a card, the radio moves it (an installed copy), and a card that winawdl's
+    /// <summary>With a card, the radio moves it (an installed copy), and a card that axdrop's
     /// driver still holds when the app starts is said at once.</summary>
     public RadioControl(Dispatcher dispatcher, string? repo, ICard? card = null)
     {
@@ -40,12 +40,12 @@ public sealed class RadioControl : IRadio
         if (Holds()) (Phase, LastLine) = (RadioPhase.WifiLeftOff, LeftOff);
     }
 
-    /// <summary>winawdl's driver has the card. If Windows cannot say, the app still starts.</summary>
+    /// <summary>axdrop's driver has the card. If Windows cannot say, the app still starts.</summary>
     private bool Holds()
     {
         try
         {
-            return _card?.Holder() == CardHolder.Winawdl;
+            return _card?.Holder() == CardHolder.Axdrop;
         }
         catch (Exception)
         {
@@ -54,7 +54,7 @@ public sealed class RadioControl : IRadio
     }
 
     /// <summary>The phase once the radio's copy has ended. One that ended without saying it
-    /// was done (killed, crashed) may have left the card with winawdl: the card is asked.</summary>
+    /// was done (killed, crashed) may have left the card with axdrop: the card is asked.</summary>
     internal (RadioPhase Phase, string Line) AfterExit(string statusJson, bool wasStopping) =>
         _card is not null && Field(statusJson, "step") != "done" && Holds()
             ? (RadioPhase.WifiLeftOff, EndedHolding)
@@ -84,7 +84,7 @@ public sealed class RadioControl : IRadio
             Become(RadioPhase.NotBuilt);
             return;
         }
-        var stopName = $"winawdl-radio-stop-{Environment.ProcessId}-{++_starts}";
+        var stopName = $"axdrop-radio-stop-{Environment.ProcessId}-{++_starts}";
         _stop = new EventWaitHandle(false, EventResetMode.ManualReset, @"Local\" + stopName);
         try
         {

@@ -4,11 +4,11 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
-using Winawdl.Model;
-using Winawdl.Shell;
-using Winawdl.Theme;
+using Axdrop.Model;
+using Axdrop.Shell;
+using Axdrop.Theme;
 
-namespace Winawdl.Views;
+namespace Axdrop.Views;
 
 public partial class MainView : UserControl
 {

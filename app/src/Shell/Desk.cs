@@ -9,10 +9,10 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Microsoft.Win32;
-using Winawdl.Engine;
-using Winawdl.Model;
+using Axdrop.Engine;
+using Axdrop.Model;
 
-namespace Winawdl.Shell;
+namespace Axdrop.Shell;
 
 /// <summary>The picture Explorer shows for a file, when it has one.</summary>
 public static class Thumbnails

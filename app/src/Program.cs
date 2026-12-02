@@ -1,19 +1,19 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Threading;
-using Winawdl.Engine;
-using Winawdl.Model;
-using Winawdl.Radio;
-using Winawdl.Shell;
-using Winawdl.Theme;
-using Winawdl.Views;
+using Axdrop.Engine;
+using Axdrop.Model;
+using Axdrop.Radio;
+using Axdrop.Shell;
+using Axdrop.Theme;
+using Axdrop.Views;
 
-namespace Winawdl;
+namespace Axdrop;
 
 public static class Program
 {
-    private const string OnlyOne = @"Local\winawdl-app";
-    private const string ShowSignal = @"Local\winawdl-show";
+    private const string OnlyOne = @"Local\axdrop-app";
+    private const string ShowSignal = @"Local\axdrop-show";
     /// <summary>What follows this on the command line goes to the engine, for a
     /// test without a radio: --engine --loopback --peer [::1]:8772</summary>
     private const string EngineFlag = "--engine";
@@ -33,7 +33,7 @@ public static class Program
     public static ThemeService Dress(Application app)
     {
         app.Resources.MergedDictionaries.Add((ResourceDictionary)Application.LoadComponent(
-            new Uri("/winawdl;component/src/theme/controls.xaml", UriKind.Relative)));
+            new Uri("/axdrop;component/src/theme/controls.xaml", UriKind.Relative)));
         return new ThemeService(app.Resources, app.Dispatcher);
     }
 
@@ -81,7 +81,7 @@ public static class Program
             if (settings.TrayNoticeShown) return;
             settings.TrayNoticeShown = true;
             settings.Save();
-            tray.Say("winawdl is still receiving. Open it or quit it from this icon.");
+            tray.Say("axdrop is still receiving. Open it or quit it from this icon.");
         };
         var requests = new RequestWindow(model, () => window.IsActive);
         window.Activated += (_, _) => requests.Reconsider();
@@ -117,7 +117,7 @@ public static class Program
     {
         var report = Path.Combine(Repo.DataFolder, "crash.log");
         File.AppendAllText(report, $"{DateTime.Now:u}\n{e.Exception}\n\n");
-        MessageBox.Show($"winawdl has to close because of an error. What happened is written in\n{report}",
-                        "winawdl", MessageBoxButton.OK, MessageBoxImage.Error);
+        MessageBox.Show($"axdrop has to close because of an error. What happened is written in\n{report}",
+                        "axdrop", MessageBoxButton.OK, MessageBoxImage.Error);
     }
 }

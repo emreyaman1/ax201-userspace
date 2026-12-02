@@ -1,8 +1,8 @@
-<UserControl x:Class="Winawdl.Views.RequestsView"
+<UserControl x:Class="Axdrop.Views.RequestsView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:t="clr-namespace:Winawdl.Theme"
-             xmlns:v="clr-namespace:Winawdl.Views"
+             xmlns:t="clr-namespace:Axdrop.Theme"
+             xmlns:v="clr-namespace:Axdrop.Views"
              Focusable="False" Foreground="{DynamicResource Ink}"
              FontFamily="{StaticResource FontText}" FontSize="14"
              UseLayoutRounding="True" SnapsToDevicePixels="True">
@@ -13,7 +13,7 @@
     <DataTemplate x:Key="Whose">
       <StackPanel Orientation="Horizontal">
         <Image Width="16" Height="16" Margin="0,0,8,0" Source="{x:Static v:RequestsView.Mark}" />
-        <TextBlock Style="{StaticResource Soft}" Text="winawdl" VerticalAlignment="Center" />
+        <TextBlock Style="{StaticResource Soft}" Text="axdrop" VerticalAlignment="Center" />
       </StackPanel>
     </DataTemplate>
   </UserControl.Resources>

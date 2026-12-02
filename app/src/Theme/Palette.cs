@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Windows.Media;
 
-namespace Winawdl.Theme;
+namespace Axdrop.Theme;
 
 /// <summary>An opaque color, with the arithmetic contrast rules are written in.</summary>
 public readonly record struct Rgb(byte R, byte G, byte B)

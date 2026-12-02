@@ -15,12 +15,12 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
-using Winawdl.Engine;
-using Winawdl.Model;
-using Winawdl.Theme;
-using Winawdl.Views;
+using Axdrop.Engine;
+using Axdrop.Model;
+using Axdrop.Theme;
+using Axdrop.Views;
 
-namespace Winawdl.Dev;
+namespace Axdrop.Dev;
 
 /// <summary>A second engine, driven line by line, that plays the device at the
 /// other end of a transfer.</summary>
@@ -699,7 +699,7 @@ public static class Drive
             using (var tray = new Tray(_window, () => { }, _model))
             {
                 Pump(300);
-                Check(tray.Tip == _model.TrayText && tray.Tip.StartsWith("winawdl\n"),
+                Check(tray.Tip == _model.TrayText && tray.Tip.StartsWith("axdrop\n"),
                       $"the icon is created, and says under the pointer: \"{tray.Tip.Replace("\n", " / ")}\"");
             }
             Check(true, "it is removed without an error (its menu and its notice were not shown)");

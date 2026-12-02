@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Windows.Media;
 
-namespace Winawdl.Model;
+namespace Axdrop.Model;
 
 /// <summary>The AirDrop engine as the model sees it. Both events arrive on the
 /// thread the model lives on.</summary>
@@ -18,7 +18,7 @@ public interface IEngine
 }
 
 /// <summary>TakingCard and GivingBack are the Wi-Fi card moving between Windows' Wi-Fi and the
-/// radio; WifiLeftOff is winawdl's driver holding it with no radio running.</summary>
+/// radio; WifiLeftOff is axdrop's driver holding it with no radio running.</summary>
 public enum RadioPhase { Off, TakingCard, Starting, Running, Stopping, GivingBack, Refused, NotBuilt, Failed, WifiLeftOff }
 
 /// <summary>The radio and AWDL daemons, which run elevated and apart from the app.</summary>

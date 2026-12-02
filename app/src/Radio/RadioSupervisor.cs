@@ -3,9 +3,9 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Microsoft.Win32.SafeHandles;
-using Winawdl.Engine;
+using Axdrop.Engine;
 
-namespace Winawdl.Radio;
+namespace Axdrop.Radio;
 
 /// <summary>A program the supervisor runs. With MemoryLine or ReadyLine the radio program
 /// is staged: started first, the card moved to the driver only after it has printed
@@ -35,7 +35,7 @@ public static class RadioSupervisor
     /// and for the app that reads it, whoever each runs as, and not a place the
     /// app could talk this copy into writing elsewhere.</summary>
     public static string LogFolder => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "winawdl", "logs");
+        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "axdrop", "logs");
 
     public static string RadioProgram(string root) =>
         Found(root, @"radio\fwboot.exe", @"build\radio\fwboot.exe");
@@ -155,7 +155,7 @@ public static class RadioSupervisor
             // Half taken: it goes back before anything else is tried.
             try
             {
-                if (half && card!.Holder() == CardHolder.Winawdl) card.GiveBack();
+                if (half && card!.Holder() == CardHolder.Axdrop) card.GiveBack();
             }
             catch (Exception)
             {

@@ -1,7 +1,7 @@
 using System.Windows;
 using System.Windows.Media.Animation;
 
-namespace Winawdl.Theme;
+namespace Axdrop.Theme;
 
 /// <summary>Reaches its end with one small overshoot, the way a dropped thing settles.</summary>
 public sealed class SettleEase : EasingFunctionBase

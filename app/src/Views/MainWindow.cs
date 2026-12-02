@@ -4,11 +4,11 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Interop;
 using Microsoft.Win32;
-using Winawdl.Model;
-using Winawdl.Shell;
-using Winawdl.Theme;
+using Axdrop.Model;
+using Axdrop.Shell;
+using Axdrop.Theme;
 
-namespace Winawdl.Views;
+namespace Axdrop.Views;
 
 public sealed class MainWindow : Window
 {
@@ -24,7 +24,7 @@ public sealed class MainWindow : Window
         _model = model;
         _theme = theme;
         _settings = settings;
-        Title = "winawdl";
+        Title = "axdrop";
         Width = 460;
         Height = 720;
         MinWidth = SmallestWidth;
@@ -132,9 +132,9 @@ public sealed class Tray : IDisposable
         _window = window;
         _model = model;
         _menu = new ContextMenu { Placement = PlacementMode.MousePoint };
-        _menu.Items.Add(Item("Open winawdl", window.Surface));
+        _menu.Items.Add(Item("Open axdrop", window.Surface));
         _menu.Items.Add(Item("Quit", quit));
-        _icon = new System.Windows.Forms.NotifyIcon { Text = "winawdl", Icon = Mark(), Visible = true };
+        _icon = new System.Windows.Forms.NotifyIcon { Text = "axdrop", Icon = Mark(), Visible = true };
         _icon.MouseClick += (_, click) =>
         {
             if (click.Button == System.Windows.Forms.MouseButtons.Left) window.Surface();
@@ -194,7 +194,7 @@ public sealed class Tray : IDisposable
     public void Say(string text, Action? onPress = null)
     {
         _onNotice = onPress;
-        _icon.ShowBalloonTip(5000, "winawdl", text, System.Windows.Forms.ToolTipIcon.None);
+        _icon.ShowBalloonTip(5000, "axdrop", text, System.Windows.Forms.ToolTipIcon.None);
     }
 
     public void Dispose()

@@ -5,10 +5,10 @@ using System.Net.NetworkInformation;
 using System.Xml.Linq;
 using Microsoft.Win32;
 
-namespace Winawdl.Radio;
+namespace Axdrop.Radio;
 
 /// <summary>Who has the Intel AX201: Windows' Wi-Fi (its vendor's driver), or this app's driver.</summary>
-public enum CardHolder { Wifi, Winawdl, Missing }
+public enum CardHolder { Wifi, Axdrop, Missing }
 
 /// <summary>The cause, in the app's words, of a card that could not be moved.</summary>
 public sealed class CardException(string message) : Exception(message);
@@ -17,7 +17,7 @@ public sealed class CardException(string message) : Exception(message);
 public interface ICard
 {
     CardHolder Holder();
-    /// <summary>Puts winawdl's driver package from `inf` on the card. Throws CardException.</summary>
+    /// <summary>Puts axdrop's driver package from `inf` on the card. Throws CardException.</summary>
     void Take(string inf);
     /// <summary>Gives the card back to its own driver and waits until it has started. Throws CardException.</summary>
     void GiveBack();
@@ -33,15 +33,15 @@ public static class WifiCard
     /// <summary>The entry point the startup task, the installers and the app's "Give Wi-Fi back" run.</summary>
     public const string GiveBackFlag = "--give-wifi-back";
 
-    public const string Busy = "Another winawdl is still moving the Wi-Fi card. Try again in a moment.";
+    public const string Busy = "Another axdrop is still moving the Wi-Fi card. Try again in a moment.";
     /// <summary>Long enough for another copy to stop its radio and give the card back.</summary>
     public static readonly TimeSpan WaitForOthers = TimeSpan.FromSeconds(60);
 
-    /// <summary>Held by whichever copy of winawdl is moving the card, across sessions and
+    /// <summary>Held by whichever copy of axdrop is moving the card, across sessions and
     /// accounts: the app's radio copy, the startup task, an installer.</summary>
     public static IDisposable Lock(TimeSpan wait)
     {
-        var mutex = new Mutex(false, @"Global\winawdl-wifi-card");
+        var mutex = new Mutex(false, @"Global\axdrop-wifi-card");
         try
         {
             if (!mutex.WaitOne(wait))
@@ -66,7 +66,7 @@ public static class WifiCard
         }
     }
 
-    /// <summary>Gives the card back if winawdl's driver has it, and says what was done in wifi.log.
+    /// <summary>Gives the card back if axdrop's driver has it, and says what was done in wifi.log.
     /// Returns 0 when Wi-Fi has the card (or there is none), 1 when it could not be given back.</summary>
     public static int GiveBackNow(ICard card, string logs, TimeSpan? wait = null)
     {
@@ -77,7 +77,7 @@ public static class WifiCard
         {
             using var held = Lock(wait ?? WaitForOthers);
             var holder = card.Holder();
-            if (holder != CardHolder.Winawdl)
+            if (holder != CardHolder.Axdrop)
             {
                 Say($"nothing to give back ({(holder == CardHolder.Wifi ? "Wi-Fi has the card" : "no card")})");
                 return 0;
@@ -111,7 +111,7 @@ public static class WifiCard
         if (card is null) return CardHolder.Missing;
         var driver = (string?)card.Element("DriverName") ?? "";
         return OwnPackages(driversXml).Contains(driver, StringComparer.OrdinalIgnoreCase)
-            ? CardHolder.Winawdl
+            ? CardHolder.Axdrop
             : CardHolder.Wifi;
     }
 
@@ -155,11 +155,11 @@ public sealed class WindowsCard : ICard
         }
         var (added, _) = PnpUtil("/add-driver", inf);
         if (added != 0)
-            throw new CardException($"Windows would not take winawdl's driver (pnputil {added}). Its signature may not be trusted on this PC: install winawdl again.");
+            throw new CardException($"Windows would not take axdrop's driver (pnputil {added}). Its signature may not be trusted on this PC: install axdrop again.");
         const uint force = 1;
         if (!UpdateDriverForPlugAndPlayDevicesW(IntPtr.Zero, WifiCard.HardwareId, inf, force, out var reboot))
-            throw new CardException($"Windows would not give the Wi-Fi card to winawdl's driver (error 0x{Marshal.GetLastWin32Error():X8}).");
-        if (reboot) throw new CardException("Windows wants a restart before the card works with winawdl's driver.");
+            throw new CardException($"Windows would not give the Wi-Fi card to axdrop's driver (error 0x{Marshal.GetLastWin32Error():X8}).");
+        if (reboot) throw new CardException("Windows wants a restart before the card works with axdrop's driver.");
     }
 
     public void GiveBack()
@@ -168,7 +168,7 @@ public sealed class WindowsCard : ICard
         {
             var (code, _) = PnpUtil("/delete-driver", package, "/uninstall", "/force");
             if (code == RestartNeeded) throw new CardException("Windows wants a restart to finish giving Wi-Fi back.");
-            if (code != 0) throw new CardException($"Windows would not remove winawdl's driver (pnputil {code}).");
+            if (code != 0) throw new CardException($"Windows would not remove axdrop's driver (pnputil {code}).");
         }
         PnpUtil("/scan-devices");
         var clock = Stopwatch.StartNew();
@@ -189,7 +189,7 @@ public sealed class WindowsCard : ICard
     }
 
     private static string NotedAdapter => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "winawdl", "wifi-adapter.txt");
+        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "axdrop", "wifi-adapter.txt");
     private static string ProfileFolders => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Microsoft", "Wlansvc", "Profiles", "Interfaces");
 

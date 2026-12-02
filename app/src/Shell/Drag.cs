@@ -4,7 +4,7 @@ using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
 
-namespace Winawdl.Shell;
+namespace Axdrop.Shell;
 
 /// <summary>A file carried out of the window, the way Explorer carries one: its
 /// own picture under the pointer, and a copy wherever it is let go.</summary>
