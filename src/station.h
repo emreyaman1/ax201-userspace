@@ -63,6 +63,9 @@ static struct {
     BOOL use_tlc;                       /* the firmware chooses the rate of unicast data */
     USHORT ping_seq;
     ULONG to_us_kind[4][16], to_us_retry[4][16];    /* frames addressed to us, by type and subtype */
+    USHORT deauth_reason[4];            /* reason codes of the first deauthentications */
+    ULONG deauth_ms[4];                 /* ... and when they came, after the association */
+    ULONG64 associated_at;
     UCHAR dhcp_server_mac[6];           /* the hardware address the DHCP replies came from */
     ULONG dbg_data, dbg_qos, dbg_htc, dbg_unparsed, dbg_arp, dbg_arp_replies;
     BOOL arp_asked;
@@ -206,6 +209,10 @@ static void StationSink(const UCHAR *frame, ULONG length, int dbm, BOOL padded)
     }
     if ((copy[0] == D11_DEAUTH || copy[0] == D11_DISASSOC) &&
         memcmp(copy + 16, g_st.target.bssid, 6) == 0) {
+        if (g_st.deauths < 4 && n >= D11_HEADER + 2) {
+            g_st.deauth_reason[g_st.deauths] = D11Le16(copy + D11_HEADER);
+            g_st.deauth_ms[g_st.deauths] = (ULONG)((Microseconds() - g_st.associated_at) / 1000);
+        }
         g_st.deauths++;
         return;
     }
@@ -639,6 +646,7 @@ static BOOL JoinAndTalk(const BOOT *boot)
         printf("MAC baglami 'iliskili' olarak guncellenemedi.\n");
         return FALSE;
     }
+    g_st.associated_at = Microseconds();
     printf("MAC baglami iliskili olarak guncellendi.\n");
     g_st.use_tlc = SendRateConfig(boot, g_st_fw);
     printf("Hiz ayari (firmware secer): %s\n", g_st.use_tlc ? "yapildi" : "YAPILAMADI, sabit hiz");
@@ -682,6 +690,11 @@ static BOOL JoinAndTalk(const BOOT *boot)
     if (!g_st.have_router_mac) {
         int t, k;
 
+        printf("  Ayrilma/kimlik kaldirma cercevesi: %lu; ilk nedenler:", g_st.deauths);
+        for (t = 0; t < 4 && (ULONG)t < g_st.deauths; t++) {
+            printf(" neden %u (%lu ms sonra);", g_st.deauth_reason[t], g_st.deauth_ms[t]);
+        }
+        printf("\n");
         printf("  Bize adresli cerceveler (tur/alt tur: sayi, tekrar):");
         for (t = 0; t < 4; t++) {
             for (k = 0; k < 16; k++) {
