@@ -2,13 +2,16 @@
 # identification registers, then restore Intel's driver. Run build.ps1 first.
 # With -Boot (step 2) it loads Intel's firmware into the chip instead.
 # Messages are Turkish (ASCII, so Windows PowerShell 5.1 prints them right).
-param([switch]$Boot, [switch]$Serve, [switch]$Awdl, [switch]$AirDrop, [switch]$Send)
+param([switch]$Boot, [switch]$Serve, [switch]$Awdl, [switch]$AirDrop, [switch]$Send, [switch]$Station)
 $ErrorActionPreference = 'Stop'
+# -Station (docs\wifi-client-plan.md, stage W2/W3): the card joins the open
+# network this PC is on as an ordinary Wi-Fi client, on its own, without Windows.
+if ($Station) { $Boot = $true }
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
     ).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $admin) {
     Start-Process powershell.exe -Verb RunAs -ArgumentList `
-        "-NoProfile -NoExit -ExecutionPolicy Bypass -File `"$PSCommandPath`" $(if ($Boot) { '-Boot' }) $(if ($Serve) { '-Serve' }) $(if ($Awdl) { '-Awdl' }) $(if ($AirDrop) { '-AirDrop' }) $(if ($Send) { '-Send' })"
+        "-NoProfile -NoExit -ExecutionPolicy Bypass -File `"$PSCommandPath`" $(if ($Boot) { '-Boot' }) $(if ($Serve) { '-Serve' }) $(if ($Awdl) { '-Awdl' }) $(if ($AirDrop) { '-AirDrop' }) $(if ($Send) { '-Send' }) $(if ($Station) { '-Station' })"
     return
 }
 
@@ -31,7 +34,7 @@ if (-not $card) { throw 'Intel AX201 karti bulunamadi.' }
 $log = "$PSScriptRoot\sonuc.txt"
 $firmware = "$PSScriptRoot\firmware\iwlwifi-QuZ-a0-hr-b0-77.ucode"
 if ($Boot) {
-    $log = if ($Send) { "$PSScriptRoot\sonuc-gonder.txt" } elseif ($AirDrop) { "$PSScriptRoot\sonuc-airdrop.txt" } elseif ($Awdl) { "$PSScriptRoot\sonuc-awdl.txt" } elseif ($Serve) { "$PSScriptRoot\sonuc-hat.txt" } else { "$PSScriptRoot\sonuc-yukleme.txt" }
+    $log = if ($Station) { "$PSScriptRoot\sonuc-istasyon.txt" } elseif ($Send) { "$PSScriptRoot\sonuc-gonder.txt" } elseif ($AirDrop) { "$PSScriptRoot\sonuc-airdrop.txt" } elseif ($Awdl) { "$PSScriptRoot\sonuc-awdl.txt" } elseif ($Serve) { "$PSScriptRoot\sonuc-hat.txt" } else { "$PSScriptRoot\sonuc-yukleme.txt" }
     $awdld = Join-Path $env:USERPROFILE 'awdl-build\winawdl\build\awdl\awdld.exe'
     if ($Awdl -and -not (Test-Path $awdld)) { throw "awdld yok: $awdld" }
     $airdropDir = Join-Path $env:USERPROFILE 'awdl-build\winawdl\airdrop'
@@ -39,6 +42,17 @@ if ($Boot) {
     $python = Join-Path $env:LOCALAPPDATA 'Programs\Python\Python313\python.exe'
     if (-not (Test-Path $python)) { $python = (Get-Command python).Source }
     if ($AirDrop -and -not (Test-Path "$airdropDir\receiver.py")) { throw "AirDrop katmani yok: $airdropDir" }
+    if ($Station) {
+        # The network this PC is on now, read while Wi-Fi is still up. Only this
+        # script and fwboot's command line see its name; nothing prints it.
+        $netsh = netsh wlan show interfaces
+        $ssid = (($netsh | Where-Object { $_ -match '^\s*SSID\s*:' } | Select-Object -First 1) -replace '^\s*SSID\s*:\s*', '').Trim()
+        $channel = [int]((($netsh | Where-Object { $_ -match '^\s*(Channel|Kanal)\s*:' } | Select-Object -First 1) -replace '^\D*:\s*', '').Trim())
+        $authentication = (($netsh | Where-Object { $_ -match '^\s*(Authentication|Kimlik)' } | Select-Object -First 1) -replace '^[^:]*:\s*', '').Trim()
+        if (-not $ssid -or $channel -le 0) { throw 'Bilgisayar su an bir Wi-Fi aginda degil (ag adi ya da kanal okunamadi).' }
+        if ($ssid -cnotmatch '^[\x20-\x7e]+$') { throw 'Ag adi ASCII disi karakter iceriyor; bu deneme yalniz ASCII adlari destekler.' }
+        if ($authentication -ne 'Open') { throw "Bu deneme yalniz ACIK (sifresiz) agi destekler; simdiki ag: $authentication" }
+    }
     if ($Send) {
         # Windows refuses to advertise while the Bluetooth radio is off; find
         # out now, with Wi-Fi still up.
@@ -66,7 +80,14 @@ if ($Boot) {
 Write-Host 'Bu deneme sunlari yapar:'
 Write-Host ' 1. Gecici bir sertifika olusturup bilgisayarin guvenilen listesine ekler.'
 Write-Host ' 2. Wi-Fi kartini deneme surucusune verir (Wi-Fi yaklasik 1 dakika KAPANIR).'
-if ($Boot -and $Send) {
+if ($Boot -and $Station) {
+    Write-Host ' 3. Karti Windows OLMADAN, kendi yazdigimiz kodla bu bilgisayarin su an bagli'
+    Write-Host '    oldugu ACIK Wi-Fi agina baglamayi dener: once agin isaret cercevesini'
+    Write-Host '    dinler, sonra karti istasyon olarak baslatir, kimlik dogrular, iliskilenir,'
+    Write-Host '    DHCP ile adres ister, yonlendiriciyi bulur ve ona 4 ping yollar.'
+    Write-Host '    Ag adi ve adresler ekrana ve kayda YAZILMAZ. Yaklasik 1,5 dakika.'
+    Write-Host '    Bilgisayarin gercek interneti bu sirada KAPALIDIR.'
+} elseif ($Boot -and $Send) {
     Write-Host ' 3. Karti 6. kanalda hazir AWDL programina sunar, bilgisayara gecici bir'
     Write-Host '    SANAL AG KARTI (awdl0, Wintun) ve iki GUVENLIK DUVARI kurali ekler.'
     Write-Host '    Sonra BLUETOOTH ile yakindaki Apple cihazlarina "AirDrop var" sinyali'
@@ -143,7 +164,11 @@ try {
     Remove-Item "Cert:\LocalMachine\My\$($cert.Thumbprint)" -DeleteKey
 
     $ErrorActionPreference = 'Continue'
-    if ($Boot -and $AirDrop) {
+    if ($Boot -and $Station) {
+        Write-Host '--- Istasyon denemesi ---'
+        & "$out\fwboot.exe" $firmware --station-install $ssid $channel $devcon update "$signed\axprobe.inf" `
+            $hardware | Out-Host
+    } elseif ($Boot -and $AirDrop) {
         # AWDL daemon with its virtual adapter, plus winawdl's AirDrop receiver.
         New-Item -ItemType Directory -Force $received | Out-Null
         & "$env:USERPROFILE\awdl-build\winawdl\scripts\airdrop-firewall.ps1" | Out-Host

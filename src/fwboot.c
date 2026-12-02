@@ -1032,6 +1032,7 @@ static void PrintState(const char *when, const BOOT *boot)
 
 #include "ackstudy.h"
 #include "serve.h"
+#include "station.h"
 
 /* Waits up to attempts * 250 ms for the driver's interface to appear. */
 static HANDLE OpenProbe(int attempts)
@@ -1103,8 +1104,9 @@ int main(int argc, char **argv)
     ULONG raw_rev, rf_id, hw_rev;
     BOOL measured;
     BOOL memory_only;
-    BOOL serve = FALSE, service = FALSE;
+    BOOL serve = FALSE, service = FALSE, station = FALSE;
     int serve_channel = 6, serve_seconds = 0, install_from = 0;
+    const char *station_ssid = "";
 
     setvbuf(stdout, NULL, _IONBF, 0);
     if (argc < 2) {
@@ -1146,6 +1148,13 @@ int main(int argc, char **argv)
         serve = TRUE;
         serve_channel = atoi(argv[3]);
         serve_seconds = atoi(argv[4]);
+        install_from = 5;
+    } else if (argc > 5 && strcmp(argv[2], "--station-install") == 0) {
+        /* An experiment: join an open network as an ordinary Wi-Fi client
+         * (station.h). <ssid> <channel> <command that installs the driver...> */
+        station = TRUE;
+        station_ssid = argv[3];
+        serve_channel = atoi(argv[4]);
         install_from = 5;
     } else if (argc > 3 && strcmp(argv[2], "--service") == 0) {
         /* For the app: nobody installs anything from here. It prints
@@ -1192,7 +1201,10 @@ int main(int argc, char **argv)
                                                          : "KAPALI");
 
     SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
-    if (serve) {
+    if (station) {
+        measured = StationExperiment(&fw, &boot, hw_rev, raw_rev, station_ssid,
+                                     serve_channel);
+    } else if (serve) {
         BOOL stopped_ok;
         ULONG stopped = 0;
         DWORD got = 0;

@@ -9,7 +9,11 @@
  */
 #pragma once
 
-/* Asks the firmware for a transmit queue for the listener's station. */
+/* The firmware's station entry the queue belongs to: the listener's by default,
+ * the access point's when this card is a Wi-Fi client (station.h). */
+static ULONG g_tx_sta = MONITOR_STA_ID;
+
+/* Asks the firmware for a transmit queue for that station. */
 static BOOL EnableTransmitQueue(const BOOT *boot, const FW_IMAGE *fw)
 {
     ULONG words[9] = { 0 };
@@ -20,7 +24,7 @@ static BOOL EnableTransmitQueue(const BOOT *boot, const FW_IMAGE *fw)
     printf("Kuyruk komutu surumu: %d\n", version);
     if (version == 3) {
         words[0] = 0;                          /* add */
-        words[1] = 1u << MONITOR_STA_ID;
+        words[1] = 1u << g_tx_sta;
         words[2] = 15;                         /* management traffic */
         words[3] = 0;
         words[4] = TX_QUEUE_SIZE_CODE;
@@ -33,7 +37,7 @@ static BOOL EnableTransmitQueue(const BOOT *boot, const FW_IMAGE *fw)
             return FALSE;
         }
     } else if (version <= 0) {
-        words[0] = MONITOR_STA_ID | (15u << 8) | (1u << 16);   /* enable */
+        words[0] = g_tx_sta | (15u << 8) | (1u << 16);   /* enable */
         words[1] = TX_QUEUE_SIZE_CODE;
         words[2] = (ULONG)bytes;
         words[3] = (ULONG)(bytes >> 32);
