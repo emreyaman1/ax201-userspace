@@ -62,6 +62,7 @@ static struct {
     ULONG deauths;                      /* deauthentication frames from the access point */
     BOOL use_tlc;                       /* the firmware chooses the rate of unicast data */
     USHORT ping_seq;
+    UCHAR dhcp_server_mac[6];           /* the hardware address the DHCP replies came from */
     ULONG dbg_data, dbg_qos, dbg_htc, dbg_unparsed, dbg_arp, dbg_arp_replies;
     BOOL arp_asked;
     UCHAR arp_from_mac[6], arp_from_ip[4];
@@ -163,6 +164,7 @@ static void HandleEthernet(const D11_PAYLOAD *p)
                 !(g_st.dhcp_seen && g_st.dhcp.type == DHCP_ACK)) {
                 g_st.dhcp = reply;
                 g_st.dhcp_seen = TRUE;
+                memcpy(g_st.dhcp_server_mac, p->source, 6);
             }
         } else if (ip.protocol == NET_PROTO_ICMP) {
             BOOL reply;
@@ -663,6 +665,12 @@ static BOOL JoinAndTalk(const BOOT *boot)
         SendArp(boot, 1, broadcast, zero, g_st.router);
         printf("  ARP istegi gonderildi: firmware durumu 0x%02lx\n", g_tx.last_status);
         WaitUntil(boot, 800, RouterKnown);
+    }
+    if (!g_st.have_router_mac && memcmp(g_st.dhcp.server_ip, g_st.router, 4) == 0) {
+        /* The DHCP server is the router (usual): its replies carry its address. */
+        memcpy(g_st.router_mac, g_st.dhcp_server_mac, 6);
+        g_st.have_router_mac = TRUE;
+        printf("  ARP cevap vermedi; yonlendiricinin adresi DHCP cevabindan alindi.\n");
     }
     if (!g_st.have_router_mac) {
         printf("  ARP ayrintisi: AP'den %lu veri cercevesi (QoS %lu, HTC %lu, cozulemeyen %lu), "
