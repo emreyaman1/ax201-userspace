@@ -45,8 +45,10 @@ if ($LASTEXITCODE -ne 0) { throw 'dotnet publish failed.' }
 Remove-Item "$out\*.pdb" -ErrorAction SilentlyContinue
 
 # 4. Everything else, in the layout the app looks for.
-New-Item -ItemType Directory -Force "$out\airdrop", "$out\awdl", "$out\radio", "$out\driver" | Out-Null
+New-Item -ItemType Directory -Force "$out\airdrop", "$out\scripts", "$out\awdl", "$out\radio", "$out\driver" | Out-Null
 Copy-Item "$PSScriptRoot\airdrop\*.py", "$PSScriptRoot\airdrop\LICENSE" "$out\airdrop"
+# The sender wakes receivers with this Bluetooth beacon; it looks for it next to the airdrop folder.
+Copy-Item "$PSScriptRoot\scripts\airdrop-beacon.ps1" "$out\scripts"
 Copy-Item "$awdl\awdld.exe", "$awdl\wintun.dll" "$out\awdl"
 Copy-Item "$PSScriptRoot\build-awdld.ps1" "$out\awdl"
 Copy-Item "$built\fwboot.exe" "$out\radio"

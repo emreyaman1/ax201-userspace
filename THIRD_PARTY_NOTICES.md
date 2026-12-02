@@ -180,7 +180,8 @@ the wire protocol between a radio program and the AWDL daemon.
 The window application in `app/` starts as a copy of winawdl's `app/` (WPF, .NET),
 taken at commit 0db7031589dc2bca03c0893db341176376962047, with its licence kept
 in `app/LICENSE-winawdl`; changes made here for the Intel AX201 are listed in the
-git history.
+git history. `airdrop/` (the Python AirDrop engine) and `scripts/airdrop-beacon.ps1`
+are copied unchanged from winawdl at the same commit, under the same MIT licence.
 
 ```text
 MIT License
