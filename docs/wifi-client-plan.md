@@ -44,6 +44,7 @@ AWDL.
 | W3 data path (done 2026-12-02) | DHCP lease obtained, gateway answers ARP and ping, all from user space |
 | W4 Windows uses it | Windows browses the internet through the virtual adapter, card given back at exit |
 | W5 WPA2-PSK | the same on a WPA2 network |
+| W6a channel visit (done 2026-12-02) | leave the access point's channel for 6 and come back: the iPhone's AWDL frames are heard there, the router still answers after 25 s away |
 | W6 AWDL beside it | an AirDrop transfer while the internet connection stays up |
 | W7 product | app integration, reconnect, battery, speed (rate control, aggregation), WPA3 |
 

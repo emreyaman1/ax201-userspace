@@ -178,7 +178,18 @@ Amaç: AirDrop sırasında Wi-Fi'ın kapanmaması için kartta kendi Wi-Fi istem
 - Ağ adı ve adresler kayda yazılmadı. Temizlik doğrulandı (sürücü silindi, sertifika kalmadı, Wi-Fi geri geldi).
 - Not: ilk deneme boş 2 MB bellek bloğu bulunamadığı için (hata 1450) başlamadı; Wi-Fi'a dokunulmadan durdu, gerçek yeniden başlatmadan sonra aynı komut sorunsuz çalıştı.
 
-Sıradaki: W6a (bağlıyken kanal 6'ya geçip dönmek, AWDL çerçevelerini duymak, bağlantının yaşadığını doğrulamak), W4 (Windows'un bu bağlantıyı Wintun ile kullanması), W5 (WPA2).
+Sıradaki: W4 (Windows'un bu bağlantıyı Wintun ile kullanması), W6b (AWDL programını bu bağlantıyla birlikte çalıştırmak), W5 (WPA2).
+
+## Kanal değiştirme sonucu (2026-12-02 akşam): BAŞARILI (W6a)
+Bağlantı kurulduktan sonra kart ağın kanalından (11) AirDrop kanalına (6) gidip geri döndü; gitmeden "uyuyorum", dönünce "uyandım" boş çerçevesi (güç tasarrufu biti) gönderildi:
+- Kanal değiştirme komutu: gidiş 19-31 ms, dönüş 16-48 ms.
+- 6. kanalda kalırken (0,8 sn ve 8 sn) iPhone'un AirDrop çerçeveleri duyuldu: 9 çerçeve (3'ü AWDL), sonra 127 çerçeve (35'i AWDL); son çerçevenin kanalı 6, yani kart gerçekten o kanala geçmiş.
+- Her dönüşten sonra yönlendirici pinge cevap verdi (4/4 ve 4/4, bir tanesinde geciken eski cevap yüzünden 5/4), ayrılma (deauth) çerçevesi gelmedi: **bağlantı 8 sn ve 25 sn yokluğu kaldırdı**.
+- Gönderilen 24 çerçevenin 24'ü kabul edildi.
+- Önemli ayrıntı: istasyon bağlamı yalnızca kendine gelen çerçeveleri alır. AWDL çerçevelerini (yönetim çerçeveleri) duymak için kanala giderken MAC bağlamının süzgecine "tüm yönetim çerçeveleri" bayrağı (0x2) eklenip dönünce kaldırılıyor. İlk turda bu yoktu ve 6. kanalda 0 çerçeve duyuldu; bağlantı yine de yaşadı.
+
+Bu, planın en riskli sorusunu yanıtlıyor: tek kartla hem normal Wi-Fi bağlantısı hem AWDL dinleme mümkün; internet yalnızca AirDrop'taki kısa kanal ziyaretlerinde duraklar, kopmaz.
+
 
 ## Önerilen aşamalar (her biri bağımsız bir karar noktası)
 0. Hazırlık: bu PC'de Kernel DMA Protection / Secure Boot / "Lock pages in memory" durumu.
