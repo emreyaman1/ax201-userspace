@@ -20,6 +20,9 @@
 
 #define STATION_STA_ID      0       /* the access point's entry in the firmware */
 static BOOL g_hop_test;             /* also try leaving the channel and coming back */
+/* A station is given only the frames meant for it. While it is away to listen for
+ * AWDL it also asks for every management frame (AWDL's are action frames). */
+static BOOL g_listen_wide;
 #define MAC_TYPE_STATION    5
 #define SCAN_NETWORKS       64
 
@@ -284,8 +287,10 @@ static BOOL SendStationMac(const BOOT *boot, ULONG action, BOOL associated)
         mac.ac[i].fifos = (UCHAR)(1 << i);
         mac.ac[i].txop = edca[i][3];
     }
-    mac.filter_flags = 0x4 | (associated ? 0 : 0x40);   /* group frames, and
-                                                           beacons until associated */
+    mac.filter_flags = 0x4 | ((associated && !g_listen_wide) ? 0 : 0x40) |
+                       (g_listen_wide ? 0x2 : 0);   /* group frames; beacons until
+                                                       associated; all management
+                                                       frames when listening wide */
     mac.data[0] = associated ? 1 : 0;
     mac.data[4] = bss->beacon_interval;
     mac.data[6] = bss->beacon_interval;                 /* DTIM interval */
@@ -620,6 +625,12 @@ static void HopTest(const FW_IMAGE *fw, const BOOT *boot)
         SendManagement(boot, frame,
                        D11BuildNull(frame, g_st.target.bssid, g_own_address,
                                     g_st.sequence++, TRUE), "uyuyorum bildirimi");
+        g_listen_wide = TRUE;
+        if (!SendStationMac(boot, CTXT_MODIFY, TRUE)) {
+            printf("Filtre genisletilemedi.\n");
+            g_listen_wide = FALSE;
+            return;
+        }
         t0 = Microseconds();
         g_channel = away;
         if (!SendChannel(boot, fw, CTXT_MODIFY, chains)) {
@@ -649,6 +660,8 @@ static void HopTest(const FW_IMAGE *fw, const BOOT *boot)
             printf("Kanal %d'ye donulemedi.\n", home);
             return;
         }
+        g_listen_wide = FALSE;
+        SendStationMac(boot, CTXT_MODIFY, TRUE);
         printf("  kanal degistirme komutu: gidis %lu ms, donus %lu ms\n",
                (ULONG)((t1 - t0) / 1000), (ULONG)((Microseconds() - t2) / 1000));
         PumpFor(boot, 300);
