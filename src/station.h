@@ -62,6 +62,7 @@ static struct {
     ULONG deauths;                      /* deauthentication frames from the access point */
     BOOL use_tlc;                       /* the firmware chooses the rate of unicast data */
     USHORT ping_seq;
+    ULONG to_us_kind[4][16], to_us_retry[4][16];    /* frames addressed to us, by type and subtype */
     UCHAR dhcp_server_mac[6];           /* the hardware address the DHCP replies came from */
     ULONG dbg_data, dbg_qos, dbg_htc, dbg_unparsed, dbg_arp, dbg_arp_replies;
     BOOL arp_asked;
@@ -191,6 +192,12 @@ static void StationSink(const UCHAR *frame, ULONG length, int dbm, BOOL padded)
         return;
     }
     n = UnpadFrame(copy, frame, length, padded);
+    if (n >= 10 && memcmp(copy + 4, g_own_address, 6) == 0) {
+        g_st.to_us_kind[(copy[0] >> 2) & 3][copy[0] >> 4]++;
+        if (copy[1] & D11_RETRY) {
+            g_st.to_us_retry[(copy[0] >> 2) & 3][copy[0] >> 4]++;
+        }
+    }
     if (copy[0] == D11_BEACON) {
         if (n >= 22 && memcmp(copy + 16, g_st.target.bssid, 6) == 0) {
             g_st.beacons++;
@@ -671,6 +678,19 @@ static BOOL JoinAndTalk(const BOOT *boot)
         memcpy(g_st.router_mac, g_st.dhcp_server_mac, 6);
         g_st.have_router_mac = TRUE;
         printf("  ARP cevap vermedi; yonlendiricinin adresi DHCP cevabindan alindi.\n");
+    }
+    if (!g_st.have_router_mac) {
+        int t, k;
+
+        printf("  Bize adresli cerceveler (tur/alt tur: sayi, tekrar):");
+        for (t = 0; t < 4; t++) {
+            for (k = 0; k < 16; k++) {
+                if (g_st.to_us_kind[t][k] != 0) {
+                    printf(" %d/%d: %lu, %lu;", t, k, g_st.to_us_kind[t][k], g_st.to_us_retry[t][k]);
+                }
+            }
+        }
+        printf("\n");
     }
     if (!g_st.have_router_mac) {
         printf("  ARP ayrintisi: AP'den %lu veri cercevesi (QoS %lu, HTC %lu, cozulemeyen %lu), "
