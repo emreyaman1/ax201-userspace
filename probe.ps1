@@ -87,11 +87,12 @@ if ($Boot -and $Station) {
     Write-Host '    DHCP ile adres ister, yonlendiriciyi bulur ve ona 4 ping yollar.'
     Write-Host '    Ag adi ve adresler ekrana ve kayda YAZILMAZ. Yaklasik 1,5 dakika.'
     if ($Hop) {
-        Write-Host '    Baglandiktan sonra karti uc kez 6. kanala (AWDL kanali) gecirip geri'
-        Write-Host '    getirir (3, 10 ve 30 sn orada kalir; gitmeden agi "uyuyorum" diye'
-        Write-Host '    uyarir) ve her donusten sonra baglantinin yasayip yasamadigini pingle'
-        Write-Host '    sinar. Bu sirada iPhone''da bir fotograf secip Paylas > AirDrop'
-        Write-Host '    ekranini ACIK tutun: AWDL cercevelerini duymak icin. Yaklasik 2,5 dakika.'
+        Write-Host '    Baglandiktan sonra karti iki kez 6. kanala (AWDL kanali) gecirip geri'
+        Write-Host '    getirir (gitmeden agi "uyuyorum" diye uyarir). Birinci ziyaret iPhone''u'
+        Write-Host '    DUYAR DUYMAZ biter (en cok 25 sn), ikincisi 8 sn surer (bir fotograf'
+        Write-Host '    aktarimi kadar). Her donusten sonra baglantinin yasayip yasamadigini'
+        Write-Host '    pingle sinar. Bu sirada iPhone''da bir fotograf secip Paylas > AirDrop'
+        Write-Host '    ekranini ACIK tutun. Toplam yaklasik 1 dakika; FOTOGRAF AKTARILMAZ.'
     }
     Write-Host '    Bilgisayarin gercek interneti bu sirada KAPALIDIR.'
 } elseif ($Boot -and $Send) {

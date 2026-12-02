@@ -599,7 +599,9 @@ static BOOL JoinAndTalk(const BOOT *boot)
  * point is told we are asleep before we go and awake when we are back. */
 static void HopTest(const FW_IMAGE *fw, const BOOT *boot)
 {
-    static const ULONG dwell_ms[3] = { 3000, 10000, 30000 };
+    /* The first visit lasts until the iPhone is heard (at most 25 s), the second
+     * is a fixed stay about as long as a photo transfer. */
+    static const ULONG dwell_ms[2] = { 25000, 8000 };
     const int home = g_channel;
     const int away = home == 6 ? 1 : 6;
     ULONG chains = (g_radio.rx_antennas & (g_radio.rx_antennas - 1)) ? 2 : 1;
@@ -607,8 +609,9 @@ static void HopTest(const FW_IMAGE *fw, const BOOT *boot)
 
     printf("--- 3. Kanal degistirme denemesi: %d -> %d -> %d ---\n", home, away,
            home);
-    for (i = 0; i < 3; i++) {
+    for (i = 0; i < 2; i++) {
         UCHAR frame[64];
+        ULONG waited;
         ULONG frames = g_heard.frames, awdl = g_heard.awdl;
         ULONG beacons = g_st.beacons, deauths = g_st.deauths;
         ULONG64 t0, t1, t2;
@@ -625,9 +628,19 @@ static void HopTest(const FW_IMAGE *fw, const BOOT *boot)
             return;
         }
         t1 = Microseconds();
-        PumpFor(boot, dwell_ms[i]);
-        printf("  %lu ms kanal %d'de: %lu cerceve duyuldu, bunlardan %lu AWDL; son "
-               "cercevenin kanali %d\n", dwell_ms[i], away,
+        {
+            ULONG64 until = Microseconds() + (ULONG64)dwell_ms[i] * 1000;
+
+            while (Microseconds() < until && Pump(boot)) {
+                if (i == 0 && g_heard.awdl - awdl >= 3) {
+                    break;
+                }
+                Sleep(1);
+            }
+        }
+        waited = (ULONG)((Microseconds() - t1) / 1000);
+        printf("  %lu ms kanal %d'de kalindi: %lu cerceve duyuldu, bunlardan %lu AWDL; son "
+               "cercevenin kanali %d\n", waited, away,
                g_heard.frames - frames, g_heard.awdl - awdl, g_heard.channel);
         frames = g_heard.frames;
         g_channel = home;
@@ -675,7 +688,7 @@ static BOOL StationExperiment(const FW_IMAGE *fw, BOOT *boot, ULONG hw_rev,
     }
     g_frame_sink = ScanSink;
     end = Microseconds() + 12000000;
-    while (Microseconds() < end && (!g_st.found || Microseconds() + 8000000 > end)) {
+    while (Microseconds() < end && (!g_st.found || Microseconds() + 11000000 > end)) {
         if (!Pump(boot)) {
             break;
         }
