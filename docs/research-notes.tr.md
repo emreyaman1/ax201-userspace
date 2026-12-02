@@ -191,6 +191,15 @@ Bağlantı kurulduktan sonra kart ağın kanalından (11) AirDrop kanalına (6) 
 Bu, planın en riskli sorusunu yanıtlıyor: tek kartla hem normal Wi-Fi bağlantısı hem AWDL dinleme mümkün; internet yalnızca AirDrop'taki kısa kanal ziyaretlerinde duraklar, kopmaz.
 
 
+## Köprü sonucu (2026-12-02 akşam): BAŞARILI, ilk denemede (W4)
+`probe.ps1 -Bridge`: kart Windows'un sürücüsü olmadan açık ağa katıldı, hız ayarı (TLC) yapıldı, bir Wintun sanal kartı (AXDrop) açıldı ve Windows'a DHCP'den gelen adres, varsayılan yol ve DNS verildi. Windows'tan:
+- `ping 1.1.1.1`: 4/4 cevap, ortalama 35 ms.
+- DNS çözümleme çalıştı; `https://example.com` 200 döndü (205 ms).
+- 8 MB indirme: 7812 KB, 6,4 sn, **10 Mbit/s**. Hız firmware'in seçtiği eski tip (HT olmayan) hızlarla; HT/VHT ve toplulaştırma gelince artacak.
+- Köprü 9267 paketi Windows'tan ağa, 10604 paketi ağdan Windows'a taşıdı; IPv6 paketleri atıldı (şimdilik yalnız IPv4), 12 paket komşu adresi çözülemediği için atıldı.
+- Temizlik: sanal kart, Wintun sürücüsü ve geçici sertifika kaldırıldı, Wi-Fi geri geldi.
+Yani Windows, kartın üstünde bizim yazdığımız Wi-Fi istemcisiyle internete çıkabiliyor. Eksikler: WPA2/WPA3 (şifreli ağlar), DHCP kira yenileme, bağlantı koparsa yeniden bağlanma, IPv6, hız, güç tasarrufu.
+
 ## Önerilen aşamalar (her biri bağımsız bir karar noktası)
 0. Hazırlık: bu PC'de Kernel DMA Protection / Secure Boot / "Lock pages in memory" durumu.
 1. Register proxy: AX201'in register'ını okumak (kimlik/hardware revision).

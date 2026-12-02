@@ -42,7 +42,7 @@ AWDL.
 | W1 hear the access point (done 2026-12-02) | beacons of the chosen network are parsed: name (not logged), channel, security, rates |
 | W2 station comes up (done 2026-12-02) | authentication and association with an open network succeed (status 0) |
 | W3 data path (done 2026-12-02) | DHCP lease obtained, gateway answers ARP and ping, all from user space |
-| W4 Windows uses it | Windows browses the internet through the virtual adapter, card given back at exit |
+| W4 Windows uses it (done 2026-12-02: ping, DNS, HTTPS, 10 Mbit/s download through the Wintun adapter) | Windows browses the internet through the virtual adapter, card given back at exit |
 | W5 WPA2-PSK | the same on a WPA2 network |
 | W6a channel visit (done 2026-12-02) | leave the access point's channel for 6 and come back: the iPhone's AWDL frames are heard there, the router still answers after 25 s away |
 | W6 AWDL beside it | an AirDrop transfer while the internet connection stays up |
