@@ -1,0 +1,354 @@
+/*
+ * 802.11 frames as a station sees them: parsing what an access point sends and
+ * building what a station sends. Pure functions on byte buffers, no hardware, so
+ * that test\dot11_test.c can check them on any machine.
+ *
+ * Frames here have no checksum at the end: whoever receives a frame from the
+ * card removes its trailing 4-byte FCS before calling these.
+ */
+#pragma once
+
+#define D11_HEADER           24     /* three-address header, no QoS field */
+
+/* First byte of the frame control field (management frames, subtype << 4). */
+#define D11_ASSOC_REQ        0x00
+#define D11_ASSOC_RESP       0x10
+#define D11_PROBE_RESP       0x50
+#define D11_BEACON           0x80
+#define D11_DISASSOC         0xa0
+#define D11_AUTH             0xb0
+#define D11_DEAUTH           0xc0
+#define D11_DATA             0x08
+#define D11_QOS_DATA         0x88
+
+/* Second byte of the frame control field. */
+#define D11_TO_DS            0x01
+#define D11_FROM_DS          0x02
+#define D11_RETRY            0x08
+#define D11_POWER_MGMT       0x10
+#define D11_PROTECTED        0x40
+
+/* Capability information bits. */
+#define D11_CAP_ESS          0x0001
+#define D11_CAP_PRIVACY      0x0010
+#define D11_CAP_SHORT_PRE    0x0020
+#define D11_CAP_SHORT_SLOT   0x0400
+
+#define D11_MAX_RATES        16
+
+typedef struct {
+    UCHAR bssid[6];
+    char ssid[33];
+    int ssid_length;
+    int channel;                /* from the DS parameter set; 0 if absent */
+    USHORT capabilities;
+    USHORT beacon_interval;
+    BOOL privacy;               /* the capability bit: encryption in use */
+    BOOL rsn;                   /* an RSN element (WPA2 or WPA3) */
+    BOOL wpa1;                  /* the old vendor WPA element */
+    BOOL psk;                   /* the network accepts a pre-shared key */
+    BOOL sae;                   /* the network accepts WPA3-SAE */
+    BOOL pmf_required;
+    BOOL pmf_capable;
+    BOOL ht;                    /* an HT capabilities element */
+    BOOL ccmp;                  /* RSN pairwise ciphers include CCMP-128 */
+    UCHAR rates[D11_MAX_RATES]; /* supported + extended supported, raw bytes */
+    int rate_count;
+} BSS_INFO;
+
+static USHORT D11Le16(const UCHAR *p)
+{
+    return (USHORT)(p[0] | (p[1] << 8));
+}
+
+/* The element with the given id in a run of elements, or NULL. */
+static const UCHAR *D11FindElement(const UCHAR *elements, ULONG length,
+                                   UCHAR id, ULONG *found_length)
+{
+    ULONG at = 0;
+
+    while (at + 2 <= length) {
+        ULONG n = elements[at + 1];
+
+        if (at + 2 + n > length) {
+            return NULL;
+        }
+        if (elements[at] == id) {
+            *found_length = n;
+            return elements + at + 2;
+        }
+        at += 2 + n;
+    }
+    return NULL;
+}
+
+static void D11ParseRsn(const UCHAR *e, ULONG n, BSS_INFO *bss)
+{
+    ULONG at = 2;               /* version */
+    ULONG count, i;
+    USHORT caps;
+
+    bss->rsn = TRUE;
+    if (n < 8) {
+        return;
+    }
+    at += 4;                    /* group cipher */
+    count = D11Le16(e + at);
+    at += 2;
+    for (i = 0; i < count && at + 4 <= n; i++, at += 4) {
+        if (e[at] == 0x00 && e[at + 1] == 0x0f && e[at + 2] == 0xac &&
+            e[at + 3] == 4) {
+            bss->ccmp = TRUE;
+        }
+    }
+    if (at + 2 > n) {
+        return;
+    }
+    count = D11Le16(e + at);
+    at += 2;
+    for (i = 0; i < count && at + 4 <= n; i++, at += 4) {
+        if (e[at] == 0x00 && e[at + 1] == 0x0f && e[at + 2] == 0xac) {
+            if (e[at + 3] == 2 || e[at + 3] == 6) {
+                bss->psk = TRUE;
+            } else if (e[at + 3] == 8) {
+                bss->sae = TRUE;
+            }
+        }
+    }
+    if (at + 2 <= n) {
+        caps = D11Le16(e + at);
+        bss->pmf_required = (caps & 0x0040) != 0;
+        bss->pmf_capable = (caps & 0x0080) != 0;
+    }
+}
+
+/* Reads a beacon or probe response (without its checksum). */
+static BOOL D11ParseBeacon(const UCHAR *frame, ULONG length, BSS_INFO *bss)
+{
+    const UCHAR *elements;
+    const UCHAR *e;
+    ULONG n, left;
+    ULONG at = 0;
+
+    memset(bss, 0, sizeof(*bss));
+    if (length < D11_HEADER + 12 ||
+        (frame[0] != D11_BEACON && frame[0] != D11_PROBE_RESP)) {
+        return FALSE;
+    }
+    memcpy(bss->bssid, frame + 16, 6);
+    bss->beacon_interval = D11Le16(frame + D11_HEADER + 8);
+    bss->capabilities = D11Le16(frame + D11_HEADER + 10);
+    bss->privacy = (bss->capabilities & D11_CAP_PRIVACY) != 0;
+    elements = frame + D11_HEADER + 12;
+    left = length - (D11_HEADER + 12);
+
+    e = D11FindElement(elements, left, 0, &n);
+    if (e != NULL && n <= 32) {
+        memcpy(bss->ssid, e, n);
+        bss->ssid_length = (int)n;
+    }
+    e = D11FindElement(elements, left, 3, &n);
+    if (e != NULL && n == 1) {
+        bss->channel = e[0];
+    }
+    e = D11FindElement(elements, left, 1, &n);
+    if (e != NULL) {
+        ULONG k;
+
+        for (k = 0; k < n && bss->rate_count < D11_MAX_RATES; k++) {
+            bss->rates[bss->rate_count++] = e[k];
+        }
+    }
+    e = D11FindElement(elements, left, 50, &n);
+    if (e != NULL) {
+        ULONG k;
+
+        for (k = 0; k < n && bss->rate_count < D11_MAX_RATES; k++) {
+            bss->rates[bss->rate_count++] = e[k];
+        }
+    }
+    e = D11FindElement(elements, left, 45, &n);
+    bss->ht = e != NULL;
+    e = D11FindElement(elements, left, 48, &n);
+    if (e != NULL) {
+        D11ParseRsn(e, n, bss);
+    }
+    /* The old WPA element is a vendor element, of which there may be several. */
+    while (at + 2 <= left) {
+        ULONG len = elements[at + 1];
+
+        if (at + 2 + len > left) {
+            break;
+        }
+        if (elements[at] == 221 && len >= 4 &&
+            elements[at + 2] == 0x00 && elements[at + 3] == 0x50 &&
+            elements[at + 4] == 0xf2 && elements[at + 5] == 1) {
+            bss->wpa1 = TRUE;
+        }
+        at += 2 + len;
+    }
+    return TRUE;
+}
+
+static void D11Header(UCHAR *f, UCHAR type, UCHAR flags, const UCHAR *a1,
+                      const UCHAR *a2, const UCHAR *a3, USHORT sequence)
+{
+    memset(f, 0, D11_HEADER);
+    f[0] = type;
+    f[1] = flags;
+    memcpy(f + 4, a1, 6);
+    memcpy(f + 10, a2, 6);
+    memcpy(f + 16, a3, 6);
+    *(USHORT *)(f + 22) = (USHORT)((sequence & 0xfff) << 4);
+}
+
+/* Open-system authentication, first message (or the reply to one). */
+static ULONG D11BuildAuth(UCHAR *f, const UCHAR *bssid, const UCHAR *self,
+                          USHORT sequence)
+{
+    D11Header(f, D11_AUTH, 0, bssid, self, bssid, sequence);
+    *(USHORT *)(f + D11_HEADER) = 0;            /* open system */
+    *(USHORT *)(f + D11_HEADER + 2) = 1;        /* transaction 1 */
+    *(USHORT *)(f + D11_HEADER + 4) = 0;        /* status */
+    return D11_HEADER + 6;
+}
+
+/* The status of an authentication reply, or -1 if the frame is not one for us
+ * from this access point. */
+static int D11ParseAuth(const UCHAR *f, ULONG length, const UCHAR *bssid,
+                        const UCHAR *self)
+{
+    if (length < D11_HEADER + 6 || f[0] != D11_AUTH ||
+        memcmp(f + 4, self, 6) != 0 || memcmp(f + 10, bssid, 6) != 0) {
+        return -1;
+    }
+    if (D11Le16(f + D11_HEADER) != 0 || D11Le16(f + D11_HEADER + 2) != 2) {
+        return -1;
+    }
+    return D11Le16(f + D11_HEADER + 4);
+}
+
+static UCHAR *D11PutElement(UCHAR *p, UCHAR id, const UCHAR *data, UCHAR n)
+{
+    *p++ = id;
+    *p++ = n;
+    memcpy(p, data, n);
+    return p + n;
+}
+
+/* An association request: the network name, the rates the access point
+ * announced, and optionally an RSN element (copied as is, with its header). */
+static ULONG D11BuildAssocReq(UCHAR *f, const UCHAR *bssid, const UCHAR *self,
+                              USHORT sequence, const BSS_INFO *bss,
+                              const UCHAR *rsn, ULONG rsn_length)
+{
+    UCHAR *p = f + D11_HEADER;
+    USHORT caps = D11_CAP_ESS | D11_CAP_SHORT_SLOT |
+                  (bss->privacy ? D11_CAP_PRIVACY : 0);
+    int first = bss->rate_count < 8 ? bss->rate_count : 8;
+
+    D11Header(f, D11_ASSOC_REQ, 0, bssid, self, bssid, sequence);
+    *(USHORT *)p = caps;
+    p += 2;
+    *(USHORT *)p = 10;                          /* listen interval */
+    p += 2;
+    p = D11PutElement(p, 0, (const UCHAR *)bss->ssid, (UCHAR)bss->ssid_length);
+    p = D11PutElement(p, 1, bss->rates, (UCHAR)first);
+    if (bss->rate_count > first) {
+        p = D11PutElement(p, 50, bss->rates + first,
+                          (UCHAR)(bss->rate_count - first));
+    }
+    if (rsn != NULL && rsn_length > 0) {
+        memcpy(p, rsn, rsn_length);
+        p += rsn_length;
+    }
+    return (ULONG)(p - f);
+}
+
+/* The status of an association response; -1 if it is not one for us. The
+ * association id (without its two top bits) is stored when it is given. */
+static int D11ParseAssocResp(const UCHAR *f, ULONG length, const UCHAR *bssid,
+                             const UCHAR *self, USHORT *aid)
+{
+    if (length < D11_HEADER + 6 || f[0] != D11_ASSOC_RESP ||
+        memcmp(f + 4, self, 6) != 0 || memcmp(f + 10, bssid, 6) != 0) {
+        return -1;
+    }
+    if (aid != NULL) {
+        *aid = (USHORT)(D11Le16(f + D11_HEADER + 4) & 0x3fff);
+    }
+    return D11Le16(f + D11_HEADER + 2);
+}
+
+static ULONG D11BuildDeauth(UCHAR *f, const UCHAR *bssid, const UCHAR *self,
+                            USHORT sequence, USHORT reason)
+{
+    D11Header(f, D11_DEAUTH, 0, bssid, self, bssid, sequence);
+    *(USHORT *)(f + D11_HEADER) = reason;
+    return D11_HEADER + 2;
+}
+
+/* A data frame from this station to the access point, carrying one Ethernet
+ * payload with its LLC/SNAP header. `flags` may add the power-management bit. */
+static ULONG D11BuildData(UCHAR *f, const UCHAR *bssid, const UCHAR *self,
+                          const UCHAR *destination, USHORT sequence,
+                          USHORT ethertype, const UCHAR *payload,
+                          ULONG payload_length, UCHAR extra_flags)
+{
+    UCHAR *p = f + D11_HEADER;
+
+    D11Header(f, D11_DATA, (UCHAR)(D11_TO_DS | extra_flags), bssid, self,
+              destination, sequence);
+    *p++ = 0xaa;                                /* LLC: SNAP */
+    *p++ = 0xaa;
+    *p++ = 0x03;
+    *p++ = 0x00;                                /* OUI: encapsulated Ethernet */
+    *p++ = 0x00;
+    *p++ = 0x00;
+    *p++ = (UCHAR)(ethertype >> 8);
+    *p++ = (UCHAR)ethertype;
+    memcpy(p, payload, payload_length);
+    return (ULONG)(D11_HEADER + 8 + payload_length);
+}
+
+typedef struct {
+    UCHAR destination[6];
+    UCHAR source[6];
+    USHORT ethertype;
+    const UCHAR *payload;
+    ULONG payload_length;
+} D11_PAYLOAD;
+
+/* A data frame from the access point to us (not encrypted) as an Ethernet
+ * payload. FALSE if it is anything else (no data, not from the access point,
+ * not LLC/SNAP, an aggregate). */
+static BOOL D11ParseData(const UCHAR *f, ULONG length, const UCHAR *bssid,
+                         D11_PAYLOAD *out)
+{
+    ULONG at = D11_HEADER;
+
+    if (length < D11_HEADER + 8 || (f[0] & 0x0c) != 0x08 ||
+        (f[1] & (D11_TO_DS | D11_FROM_DS)) != D11_FROM_DS ||
+        memcmp(f + 10, bssid, 6) != 0) {
+        return FALSE;
+    }
+    if ((f[0] & 0x80) != 0) {                   /* QoS data: two more bytes */
+        if (length < D11_HEADER + 10 || (f[D11_HEADER] & 0x80) != 0) {
+            return FALSE;                       /* A-MSDU bit */
+        }
+        at += 2;
+    }
+    if ((f[0] & 0x40) != 0) {                   /* no data (null) frames */
+        return FALSE;
+    }
+    if (length < at + 8 || f[at] != 0xaa || f[at + 1] != 0xaa ||
+        f[at + 2] != 0x03) {
+        return FALSE;
+    }
+    memcpy(out->destination, f + 4, 6);
+    memcpy(out->source, f + 16, 6);
+    out->ethertype = (USHORT)((f[at + 6] << 8) | f[at + 7]);
+    out->payload = f + at + 8;
+    out->payload_length = length - (at + 8);
+    return TRUE;
+}
