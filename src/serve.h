@@ -19,6 +19,7 @@ static ULONG64 g_connected_at;
 static BOOL g_had_client;   /* a client came and has not been cleaned up */
 static UCHAR g_bssid_filter[6];
 static volatile LONG g_stop;
+static BOOL g_exit_on_leave;  /* service mode: end when the client has gone */
 static ULONG g_forwarded, g_filtered, g_sent_by_client, g_refused;
 
 static BOOL WINAPI OnBreak(DWORD type)
@@ -231,6 +232,7 @@ static BOOL ServeRadio(const FW_IMAGE *fw, BOOT *boot, ULONG hw_rev,
     }
     printf("Hat hazir: kanal %d, %s. Durdurmak icin Ctrl+C.\n", channel,
            RADIO_LINK_PIPE_NAME);
+    printf("RADIO_READY\n");
 
     while (!g_stop && (end == 0 || Microseconds() < end)) {
         ULONG64 now = Microseconds();
@@ -240,6 +242,10 @@ static BOOL ServeRadio(const FW_IMAGE *fw, BOOT *boot, ULONG hw_rev,
         }
         if (!g_client && g_had_client) {
             DropClient();               /* start over with a fresh pipe */
+            if (g_exit_on_leave) {
+                printf("Istemci gitti, hat kapaniyor.\n");
+                break;
+            }
         }
         if (!g_client) {
             TryAccept();

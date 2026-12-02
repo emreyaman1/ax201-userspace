@@ -177,6 +177,10 @@ The approach (a UMDF register proxy plus user-mode DMA memory from
 `src/memtest.c` follows what its `probes/awe_probe.c` measured.
 `src/radio_link.h` is copied unchanged from its `radio/radio_link.h` (SPDX: MIT),
 the wire protocol between a radio program and the AWDL daemon.
+The window application in `app/` starts as a copy of winawdl's `app/` (WPF, .NET),
+taken at commit 0db7031589dc2bca03c0893db341176376962047, with its licence kept
+in `app/LICENSE-winawdl`; changes made here for the Intel AX201 are listed in the
+git history.
 
 ```text
 MIT License

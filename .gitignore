@@ -13,3 +13,8 @@ sonuc*.txt
 *.cat
 *.cer
 x64/
+
+# .NET build output
+build/
+bin/
+obj/

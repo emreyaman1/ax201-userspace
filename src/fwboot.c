@@ -1030,12 +1030,16 @@ static void PrintState(const char *when, const BOOT *boot)
     }
 }
 
-static HANDLE OpenProbe(void)
+#include "ackstudy.h"
+#include "serve.h"
+
+/* Waits up to attempts * 250 ms for the driver's interface to appear. */
+static HANDLE OpenProbe(int attempts)
 {
     WCHAR list[1024];
     int attempt;
 
-    for (attempt = 0; attempt < 40; attempt++) {
+    for (attempt = 0; attempt < attempts && !g_stop; attempt++) {
         list[0] = L'\0';
         if (CM_Get_Device_Interface_ListW(
                 (LPGUID)&GUID_DEVINTERFACE_AXPROBE, NULL, list,
@@ -1050,9 +1054,6 @@ static HANDLE OpenProbe(void)
     SetLastError(ERROR_FILE_NOT_FOUND);
     return INVALID_HANDLE_VALUE;
 }
-
-#include "ackstudy.h"
-#include "serve.h"
 
 static int Fail(const char *why)
 {
@@ -1102,7 +1103,7 @@ int main(int argc, char **argv)
     ULONG raw_rev, rf_id, hw_rev;
     BOOL measured;
     BOOL memory_only;
-    BOOL serve = FALSE;
+    BOOL serve = FALSE, service = FALSE;
     int serve_channel = 6, serve_seconds = 0, install_from = 0;
 
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -1146,6 +1147,15 @@ int main(int argc, char **argv)
         serve_channel = atoi(argv[3]);
         serve_seconds = atoi(argv[4]);
         install_from = 5;
+    } else if (argc > 3 && strcmp(argv[2], "--service") == 0) {
+        /* For the app: nobody installs anything from here. It prints
+         * MEMORY_READY, waits for the driver to be put on the card, serves
+         * the pipe, and ends when the client has left or on Ctrl+C. */
+        serve = TRUE;
+        service = TRUE;
+        g_exit_on_leave = TRUE;
+        serve_channel = atoi(argv[3]);
+        SetConsoleCtrlHandler(OnBreak, TRUE);
     }
     if (install_from > 0) {
         if (!RunInstaller(argc - install_from, argv + install_from)) {
@@ -1153,7 +1163,12 @@ int main(int argc, char **argv)
             return Fail("Surucu kurulamadi.");
         }
     }
-    g_device = OpenProbe();
+    if (service) {
+        /* The memory is held: whoever started this may now move the card to
+         * the driver. It is waited for, up to three minutes. */
+        printf("MEMORY_READY\n");
+    }
+    g_device = OpenProbe(service ? 720 : 40);
     if (g_device == INVALID_HANDLE_VALUE) {
         printf("Windows hatasi %lu\n", GetLastError());
         FreeBlocks();
