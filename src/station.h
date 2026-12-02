@@ -72,6 +72,42 @@ static struct {
     UCHAR arp_from_mac[6], arp_from_ip[4];
 } g_st;
 
+/* The card's own hardware address from its registers (the OEM's strap first,
+ * then the OTP), as iwx_set_mac_addr_from_csr reads it. Some networks refuse
+ * made-up (locally administered) addresses. The address is never printed. */
+static BOOL ReadRealMac(UCHAR *out)
+{
+    static const ULONG bases[2] = { 0x30, 0x380 };
+    static const UCHAR reserved[6] = { 0x02, 0xcc, 0xaa, 0xff, 0xee, 0x00 };
+    BOOL found = FALSE;
+    int b, strap;
+
+    if (!NicLock()) {
+        return FALSE;
+    }
+    for (b = 0; b < 2 && !found; b++) {
+        for (strap = 1; strap >= 0 && !found; strap--) {
+            ULONG a0 = Rd(bases[b] + (strap ? 8 : 0));
+            ULONG a1 = Rd(bases[b] + (strap ? 12 : 4));
+            UCHAR mac[6];
+
+            mac[0] = (UCHAR)(a0 >> 24);
+            mac[1] = (UCHAR)(a0 >> 16);
+            mac[2] = (UCHAR)(a0 >> 8);
+            mac[3] = (UCHAR)a0;
+            mac[4] = (UCHAR)(a1 >> 8);
+            mac[5] = (UCHAR)a1;
+            if ((mac[0] & 1) == 0 && memcmp(mac, reserved, 6) != 0 &&
+                (mac[0] | mac[1] | mac[2] | mac[3] | mac[4] | mac[5]) != 0) {
+                memcpy(out, mac, 6);
+                found = TRUE;
+            }
+        }
+    }
+    NicUnlock();
+    return found;
+}
+
 /* The firmware may put two padding bytes between a frame's header and body. */
 static ULONG UnpadFrame(UCHAR *copy, const UCHAR *frame, ULONG length,
                         BOOL padded)
@@ -814,6 +850,17 @@ static BOOL StationExperiment(const FW_IMAGE *fw, BOOT *boot, ULONG hw_rev,
     g_st_fw = fw;
     if (g_together && !WaitForAwdlAddress(120)) {
         return FALSE;
+    }
+    if (!g_together) {
+        UCHAR real[6];
+
+        if (ReadRealMac(real)) {
+            memcpy(g_own_address, real, 6);
+            printf("Kartin gercek donanim adresi kullaniliyor (yerel olarak yonetilen bit: %s).\n",
+                   (real[0] & 2) ? "acik" : "kapali");
+        } else {
+            printf("Gercek donanim adresi okunamadi; uydurma adres kullaniliyor.\n");
+        }
     }
     g_st.want_length = (int)strlen(ssid);
     if (g_st.want_length > 32) {
