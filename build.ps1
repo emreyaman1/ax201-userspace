@@ -7,6 +7,8 @@ $out = Join-Path $env:USERPROFILE 'axprobe-build'
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
 $vs = & $vswhere -latest -products * -property installationPath
 if (-not $vs) { throw 'Visual Studio Build Tools not found.' }
+# vcvars64.bat looks for vswhere on the PATH and complains on stderr when it is not there.
+$env:PATH = "$(Split-Path $vswhere);$env:PATH"
 
 if (Test-Path $out) { Remove-Item $out -Recurse -Force }
 New-Item -ItemType Directory -Force "$out\src", "$out\package" | Out-Null
