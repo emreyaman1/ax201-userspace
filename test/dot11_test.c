@@ -162,6 +162,10 @@ static void TestAuthAssoc(void)
     EXPECT(D11ParseAssocResp(reply, 30, ap, self, &aid) == 1, "association refused, status 1");
     EXPECT(D11ParseAssocResp(reply, 29, ap, self, &aid) == -1, "a short response");
 
+    n = D11BuildNull(frame, ap, self, 15, TRUE);
+    EXPECT(n == 24 && frame[0] == 0x48 && frame[1] == (D11_TO_DS | D11_POWER_MGMT), "a null frame that says we are asleep");
+    n = D11BuildNull(frame, ap, self, 16, FALSE);
+    EXPECT(frame[1] == D11_TO_DS && memcmp(frame + 4, ap, 6) == 0 && memcmp(frame + 10, self, 6) == 0, "a null frame that says we are awake");
     n = D11BuildDeauth(frame, ap, self, 14, 3);
     EXPECT(n == 26 && frame[0] == 0xc0 && D11Le16(frame + 24) == 3, "deauthentication with its reason");
 }

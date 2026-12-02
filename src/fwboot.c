@@ -1149,7 +1149,9 @@ int main(int argc, char **argv)
         serve_channel = atoi(argv[3]);
         serve_seconds = atoi(argv[4]);
         install_from = 5;
-    } else if (argc > 5 && strcmp(argv[2], "--station-install") == 0) {
+    } else if (argc > 5 && (strcmp(argv[2], "--station-install") == 0 ||
+                            strcmp(argv[2], "--station-hop-install") == 0)) {
+        g_hop_test = strcmp(argv[2], "--station-hop-install") == 0;
         /* An experiment: join an open network as an ordinary Wi-Fi client
          * (station.h). <ssid> <channel> <command that installs the driver...> */
         station = TRUE;

@@ -280,6 +280,16 @@ static int D11ParseAssocResp(const UCHAR *f, ULONG length, const UCHAR *bssid,
     return D11Le16(f + D11_HEADER + 2);
 }
 
+/* A null data frame to the access point: carries nothing, and tells it with the
+ * power-management bit that we are asleep (it then keeps our frames) or awake. */
+static ULONG D11BuildNull(UCHAR *f, const UCHAR *bssid, const UCHAR *self,
+                          USHORT sequence, BOOL asleep)
+{
+    D11Header(f, 0x48, (UCHAR)(D11_TO_DS | (asleep ? D11_POWER_MGMT : 0)),
+              bssid, self, bssid, sequence);
+    return D11_HEADER;
+}
+
 static ULONG D11BuildDeauth(UCHAR *f, const UCHAR *bssid, const UCHAR *self,
                             USHORT sequence, USHORT reason)
 {

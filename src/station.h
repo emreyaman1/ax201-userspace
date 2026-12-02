@@ -19,6 +19,7 @@
 #include "netproto.h"
 
 #define STATION_STA_ID      0       /* the access point's entry in the firmware */
+static BOOL g_hop_test;             /* also try leaving the channel and coming back */
 #define MAC_TYPE_STATION    5
 #define SCAN_NETWORKS       64
 
@@ -45,6 +46,8 @@ static struct {
     DHCP_REPLY dhcp;
     BOOL dhcp_seen;
     USHORT echo_replies, echo_id;
+    ULONG deauths;                      /* deauthentication frames from the access point */
+    USHORT ping_seq;
     BOOL arp_asked;
     UCHAR arp_from_mac[6], arp_from_ip[4];
 } g_st;
@@ -167,6 +170,11 @@ static void StationSink(const UCHAR *frame, ULONG length, int dbm, BOOL padded)
         if (n >= 22 && memcmp(copy + 16, g_st.target.bssid, 6) == 0) {
             g_st.beacons++;
         }
+        return;
+    }
+    if ((copy[0] == D11_DEAUTH || copy[0] == D11_DISASSOC) &&
+        memcmp(copy + 16, g_st.target.bssid, 6) == 0) {
+        g_st.deauths++;
         return;
     }
     status = D11ParseAuth(copy, n, g_st.target.bssid, g_own_address);
@@ -477,7 +485,28 @@ static BOOL AssocDone(void)      { return g_st.assoc_status >= 0; }
 static BOOL OfferSeen(void)      { return g_st.dhcp_seen; }
 static BOOL AckSeen(void)        { return g_st.dhcp_seen && g_st.dhcp.type == DHCP_ACK; }
 static BOOL RouterKnown(void)    { return g_st.have_router_mac; }
-static BOOL EchoAnswered(void)   { return g_st.echo_replies > 0; }
+static ULONG g_echo_target;
+static BOOL EchoReached(void)    { return g_st.echo_replies >= g_echo_target; }
+
+/* Pings the router `count` times, 700 ms apart at most; how many were answered. */
+static ULONG PingRouter(const BOOT *boot, int count)
+{
+    static const UCHAR data[8] = { 'a', 'x', 'd', 'r', 'o', 'p', '0', '1' };
+    ULONG before = g_st.echo_replies;
+    int i;
+
+    for (i = 0; i < count; i++) {
+        UCHAR echo[32];
+        ULONG e = NetBuildIcmpEcho(echo, FALSE, g_st.echo_id, g_st.ping_seq++,
+                                   data, sizeof(data));
+
+        g_echo_target = g_st.echo_replies + 1;
+        SendIp(boot, g_st.router_mac, g_st.ip, g_st.router, NET_PROTO_ICMP,
+               echo, e);
+        WaitUntil(boot, 700, EchoReached);
+    }
+    return g_st.echo_replies - before;
+}
 
 /* The steps after the firmware is ready. TRUE if the network layer works. */
 static BOOL JoinAndTalk(const BOOT *boot)
@@ -485,7 +514,7 @@ static BOOL JoinAndTalk(const BOOT *boot)
     UCHAR frame[600];
     ULONG n;
     int attempt;
-    ULONG sent_before;
+    ULONG replies;
     static const UCHAR broadcast[6] = { 255, 255, 255, 255, 255, 255 };
     static const UCHAR zero[6] = { 0 };
 
@@ -559,21 +588,66 @@ static BOOL JoinAndTalk(const BOOT *boot)
         return FALSE;
     }
     g_st.echo_id = 0xa201;
-    sent_before = g_tx.sent;
-    for (attempt = 0; attempt < 4; attempt++) {
-        static const UCHAR data[8] = { 'a', 'x', 'd', 'r', 'o', 'p', '0', '1' };
-        UCHAR echo[32];
-        ULONG e = NetBuildIcmpEcho(echo, FALSE, g_st.echo_id,
-                                   (USHORT)attempt, data, sizeof(data));
+    replies = PingRouter(boot, 4);
+    PumpFor(boot, 300);
+    printf("Ping: 4 paket gonderildi, %lu cevap geldi\n", replies);
+    return replies > 0;
+}
 
-        SendIp(boot, g_st.router_mac, g_st.ip, g_st.router, NET_PROTO_ICMP,
-               echo, e);
-        WaitUntil(boot, 700, EchoAnswered);
+/* The question behind the whole plan: can the card leave the access point's
+ * channel for AWDL's and come back without losing the connection? The access
+ * point is told we are asleep before we go and awake when we are back. */
+static void HopTest(const FW_IMAGE *fw, const BOOT *boot)
+{
+    static const ULONG dwell_ms[3] = { 3000, 10000, 30000 };
+    const int home = g_channel;
+    const int away = home == 6 ? 1 : 6;
+    ULONG chains = (g_radio.rx_antennas & (g_radio.rx_antennas - 1)) ? 2 : 1;
+    int i;
+
+    printf("--- 3. Kanal degistirme denemesi: %d -> %d -> %d ---\n", home, away,
+           home);
+    for (i = 0; i < 3; i++) {
+        UCHAR frame[64];
+        ULONG frames = g_heard.frames, awdl = g_heard.awdl;
+        ULONG beacons = g_st.beacons, deauths = g_st.deauths;
+        ULONG64 t0, t1, t2;
+        ULONG replies;
+
+        SendManagement(boot, frame,
+                       D11BuildNull(frame, g_st.target.bssid, g_own_address,
+                                    g_st.sequence++, TRUE), "uyuyorum bildirimi");
+        t0 = Microseconds();
+        g_channel = away;
+        if (!SendChannel(boot, fw, CTXT_MODIFY, chains)) {
+            printf("Kanal %d'ye gecilemedi.\n", away);
+            g_channel = home;
+            return;
+        }
+        t1 = Microseconds();
+        PumpFor(boot, dwell_ms[i]);
+        printf("  %lu ms kanal %d'de: %lu cerceve duyuldu, bunlardan %lu AWDL; son "
+               "cercevenin kanali %d\n", dwell_ms[i], away,
+               g_heard.frames - frames, g_heard.awdl - awdl, g_heard.channel);
+        frames = g_heard.frames;
+        g_channel = home;
+        t2 = Microseconds();
+        if (!SendChannel(boot, fw, CTXT_MODIFY, chains)) {
+            printf("Kanal %d'ye donulemedi.\n", home);
+            return;
+        }
+        printf("  kanal degistirme komutu: gidis %lu ms, donus %lu ms\n",
+               (ULONG)((t1 - t0) / 1000), (ULONG)((Microseconds() - t2) / 1000));
+        PumpFor(boot, 300);
+        SendManagement(boot, frame,
+                       D11BuildNull(frame, g_st.target.bssid, g_own_address,
+                                    g_st.sequence++, FALSE), "uyandim bildirimi");
+        replies = PingRouter(boot, 4);
+        printf("  donus sonrasi: %lu isaret cercevesi duyuldu, ping %lu/4, "
+               "ayrilma cercevesi %lu, ev kanalinda %lu cerceve\n",
+               g_st.beacons - beacons, replies, g_st.deauths - deauths,
+               g_heard.frames - frames);
     }
-    PumpFor(boot, 500);
-    printf("Ping: %lu paket gonderildi, %u cevap geldi\n", g_tx.sent - sent_before,
-           g_st.echo_replies);
-    return g_st.echo_replies > 0;
 }
 
 /* The whole experiment. */
@@ -633,6 +707,9 @@ static BOOL StationExperiment(const FW_IMAGE *fw, BOOT *boot, ULONG hw_rev,
         PrintState("hata aninda", boot);
     } else {
         ok = JoinAndTalk(boot);
+        if (ok && g_hop_test) {
+            HopTest(fw, boot);
+        }
         if (g_st.assoc_status == 0) {
             UCHAR frame[64];
             ULONG n = D11BuildDeauth(frame, g_st.target.bssid, g_own_address,

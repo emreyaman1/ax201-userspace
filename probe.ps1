@@ -2,16 +2,16 @@
 # identification registers, then restore Intel's driver. Run build.ps1 first.
 # With -Boot (step 2) it loads Intel's firmware into the chip instead.
 # Messages are Turkish (ASCII, so Windows PowerShell 5.1 prints them right).
-param([switch]$Boot, [switch]$Serve, [switch]$Awdl, [switch]$AirDrop, [switch]$Send, [switch]$Station)
+param([switch]$Boot, [switch]$Serve, [switch]$Awdl, [switch]$AirDrop, [switch]$Send, [switch]$Station, [switch]$Hop)
 $ErrorActionPreference = 'Stop'
 # -Station (docs\wifi-client-plan.md, stage W2/W3): the card joins the open
 # network this PC is on as an ordinary Wi-Fi client, on its own, without Windows.
-if ($Station) { $Boot = $true }
+if ($Station -or $Hop) { $Boot = $true; $Station = $true }
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
     ).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $admin) {
     Start-Process powershell.exe -Verb RunAs -ArgumentList `
-        "-NoProfile -NoExit -ExecutionPolicy Bypass -File `"$PSCommandPath`" $(if ($Boot) { '-Boot' }) $(if ($Serve) { '-Serve' }) $(if ($Awdl) { '-Awdl' }) $(if ($AirDrop) { '-AirDrop' }) $(if ($Send) { '-Send' }) $(if ($Station) { '-Station' })"
+        "-NoProfile -NoExit -ExecutionPolicy Bypass -File `"$PSCommandPath`" $(if ($Boot) { '-Boot' }) $(if ($Serve) { '-Serve' }) $(if ($Awdl) { '-Awdl' }) $(if ($AirDrop) { '-AirDrop' }) $(if ($Send) { '-Send' }) $(if ($Station) { '-Station' }) $(if ($Hop) { '-Hop' })"
     return
 }
 
@@ -86,6 +86,13 @@ if ($Boot -and $Station) {
     Write-Host '    dinler, sonra karti istasyon olarak baslatir, kimlik dogrular, iliskilenir,'
     Write-Host '    DHCP ile adres ister, yonlendiriciyi bulur ve ona 4 ping yollar.'
     Write-Host '    Ag adi ve adresler ekrana ve kayda YAZILMAZ. Yaklasik 1,5 dakika.'
+    if ($Hop) {
+        Write-Host '    Baglandiktan sonra karti uc kez 6. kanala (AWDL kanali) gecirip geri'
+        Write-Host '    getirir (3, 10 ve 30 sn orada kalir; gitmeden agi "uyuyorum" diye'
+        Write-Host '    uyarir) ve her donusten sonra baglantinin yasayip yasamadigini pingle'
+        Write-Host '    sinar. Bu sirada iPhone''da bir fotograf secip Paylas > AirDrop'
+        Write-Host '    ekranini ACIK tutun: AWDL cercevelerini duymak icin. Yaklasik 2,5 dakika.'
+    }
     Write-Host '    Bilgisayarin gercek interneti bu sirada KAPALIDIR.'
 } elseif ($Boot -and $Send) {
     Write-Host ' 3. Karti 6. kanalda hazir AWDL programina sunar, bilgisayara gecici bir'
@@ -166,7 +173,8 @@ try {
     $ErrorActionPreference = 'Continue'
     if ($Boot -and $Station) {
         Write-Host '--- Istasyon denemesi ---'
-        & "$out\fwboot.exe" $firmware --station-install $ssid $channel $devcon update "$signed\axprobe.inf" `
+        $mode = if ($Hop) { '--station-hop-install' } else { '--station-install' }
+        & "$out\fwboot.exe" $firmware $mode $ssid $channel $devcon update "$signed\axprobe.inf" `
             $hardware | Out-Host
     } elseif ($Boot -and $AirDrop) {
         # AWDL daemon with its virtual adapter, plus winawdl's AirDrop receiver.
