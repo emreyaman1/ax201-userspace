@@ -27,6 +27,9 @@ static const FW_IMAGE *g_st_fw;
 static void (*g_ip_sink)(const UCHAR *packet, ULONG length);
 static void (*g_arp_sink)(const UCHAR *ip, const UCHAR *mac);
 static void BridgeRun(const BOOT *boot, ULONG seconds);
+static void TogetherTick(const BOOT *boot);
+static BOOL WaitForAwdlAddress(ULONG seconds);
+static ULONG g_filter_override;     /* nonzero: the MAC context's filter, as it is */
 /* A station is given only the frames meant for it. While it is away to listen for
  * AWDL it also asks for every management frame (AWDL's are action frames). */
 static BOOL g_listen_wide;
@@ -303,6 +306,9 @@ static BOOL SendStationMac(const BOOT *boot, ULONG action, BOOL associated)
                        (g_listen_wide ? 0x2 : 0);   /* group frames; beacons until
                                                        associated; all management
                                                        frames when listening wide */
+    if (g_filter_override != 0) {
+        mac.filter_flags = g_filter_override;
+    }
     mac.data[0] = associated ? 1 : 0;
     mac.data[4] = bss->beacon_interval;
     mac.data[6] = bss->beacon_interval;                 /* DTIM interval */
@@ -504,7 +510,7 @@ static BOOL SendDhcp(const BOOT *boot, UCHAR type)
  * address); called whenever we wait. */
 static BOOL ServiceStation(const BOOT *boot)
 {
-    if (g_st.arp_asked) {
+    if (g_st.arp_asked && !g_away) {
         UCHAR mac[6], ip[4];
 
         g_st.arp_asked = FALSE;
@@ -735,6 +741,9 @@ static BOOL StationExperiment(const FW_IMAGE *fw, BOOT *boot, ULONG hw_rev,
 
     memset(&g_st, 0, sizeof(g_st));
     g_st_fw = fw;
+    if (g_together && !WaitForAwdlAddress(120)) {
+        return FALSE;
+    }
     g_st.want_length = (int)strlen(ssid);
     if (g_st.want_length > 32) {
         printf("Ag adi cok uzun.\n");

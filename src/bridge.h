@@ -342,11 +342,16 @@ static void BridgeRun(const BOOT *boot, ULONG seconds)
         ULONG64 now = Microseconds();
 
         while ((packet = w->receive(g_bridge.session, &size)) != NULL) {
-            BridgeSendUp(boot, packet, size);
+            if (!g_away) {      /* away on AWDL's channel nothing can be sent home */
+                BridgeSendUp(boot, packet, size);
+            }
             w->release(g_bridge.session, packet);
         }
         if (!Pump(boot) || !ServiceStation(boot)) {
             break;
+        }
+        if (g_together) {
+            TogetherTick(boot);
         }
         if (g_st.deauths != deauths) {
             printf("Erisim noktasi baglantiyi kesti.\n");

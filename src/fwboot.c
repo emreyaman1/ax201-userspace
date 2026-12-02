@@ -1038,6 +1038,7 @@ static void PrintState(const char *when, const BOOT *boot)
 #include "serve.h"
 #include "station.h"
 #include "bridge.h"
+#include "together.h"
 
 /* Waits up to attempts * 250 ms for the driver's interface to appear. */
 static HANDLE OpenProbe(int attempts)
@@ -1154,7 +1155,9 @@ int main(int argc, char **argv)
         serve_channel = atoi(argv[3]);
         serve_seconds = atoi(argv[4]);
         install_from = 5;
-    } else if (argc > 8 && strcmp(argv[2], "--bridge-install") == 0) {
+    } else if (argc > 8 && (strcmp(argv[2], "--bridge-install") == 0 ||
+                            strcmp(argv[2], "--together-install") == 0)) {
+        g_together = strcmp(argv[2], "--together-install") == 0;
         /* Windows uses the card's own Wi-Fi connection (bridge.h):
          * <ssid> <channel> <seconds> <wintun.dll> <command that installs the driver...> */
         station = TRUE;

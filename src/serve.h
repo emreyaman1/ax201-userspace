@@ -19,6 +19,10 @@ static ULONG64 g_connected_at;
 static BOOL g_had_client;   /* a client came and has not been cleaned up */
 static UCHAR g_bssid_filter[6];
 static volatile LONG g_stop;
+/* Together with a Wi-Fi connection (together.h): the card is also a station,
+ * whose address is the client's; frames may be sent only while away on AWDL's
+ * channel. */
+static BOOL g_together, g_away, g_address_known;
 static BOOL g_exit_on_leave;  /* service mode: end when the client has gone */
 static ULONG g_forwarded, g_filtered, g_sent_by_client, g_refused;
 
@@ -110,6 +114,10 @@ static void HandleClientMessage(const BOOT *boot, USHORT type,
     case RADIO_LINK_TX: {
         ULONG radiotap = length >= 4 ? payload[2] | (payload[3] << 8) : length;
 
+        if (g_together && !g_away) {
+            g_refused++;        /* wrong channel: the frame would be of no use */
+            break;
+        }
         if (radiotap >= length ||
             !SendFrame(boot, payload + radiotap, length - radiotap,
                        RATE_OFDM_6M, FALSE)) {
@@ -120,7 +128,15 @@ static void HandleClientMessage(const BOOT *boot, USHORT type,
         break;
     }
     case RADIO_LINK_SET_ADDRESS:
-        if (length == 6) {
+        if (length == 6 && g_together) {
+            /* The station is (or will be) on this address already. */
+            if (g_address_known && memcmp(g_own_address, payload, 6) != 0) {
+                printf("UYARI: AWDL programi adresini degistirdi; onay calismaz.\n");
+            } else {
+                memcpy(g_own_address, payload, 6);
+            }
+            g_address_known = TRUE;
+        } else if (length == 6) {
             memcpy(g_own_address, payload, 6);
             /* The card acknowledges frames sent to its own address. */
             if (!SendMacContext(boot, CTXT_MODIFY)) {
