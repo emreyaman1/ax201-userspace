@@ -8,6 +8,7 @@
 #pragma once
 
 #include <wlanapi.h>
+#include <iphlpapi.h>
 
 typedef struct {
     char ssid[33];
@@ -15,7 +16,47 @@ typedef struct {
     BOOL secured;                   /* WPA2-Personal, else open */
     UCHAR pmk[WPA_PMK_BYTES];
     int channel;                    /* 0 if Windows did not say */
+    UCHAR mac[6];                   /* the address Windows has on this network */
+    BOOL have_mac;
 } WLAN_NETWORK;
+
+/* The hardware address of the adapter with this GUID (what Windows uses on the
+ * network now: with random addresses on, the one it made for it). */
+static BOOL WlanAdapterAddress(const GUID *guid, UCHAR *mac)
+{
+    WCHAR text[64];
+    char name[64];
+    ULONG size = 0;
+    IP_ADAPTER_ADDRESSES *all, *a;
+    BOOL found = FALSE;
+
+    if (StringFromGUID2(guid, text, ARRAYSIZE(text)) == 0 ||
+        WideCharToMultiByte(CP_ACP, 0, text, -1, name, sizeof(name), NULL,
+                            NULL) == 0) {
+        return FALSE;
+    }
+    GetAdaptersAddresses(AF_UNSPEC, GAA_FLAG_SKIP_ANYCAST |
+                         GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER,
+                         NULL, NULL, &size);
+    all = (IP_ADAPTER_ADDRESSES *)malloc(size);
+    if (all == NULL) {
+        return FALSE;
+    }
+    if (GetAdaptersAddresses(AF_UNSPEC, GAA_FLAG_SKIP_ANYCAST |
+                             GAA_FLAG_SKIP_MULTICAST |
+                             GAA_FLAG_SKIP_DNS_SERVER, NULL, all, &size) ==
+        NO_ERROR) {
+        for (a = all; a != NULL && !found; a = a->Next) {
+            if (_stricmp(a->AdapterName, name) == 0 &&
+                a->PhysicalAddressLength == 6) {
+                memcpy(mac, a->PhysicalAddress, 6);
+                found = (mac[0] & 1) == 0;
+            }
+        }
+    }
+    free(all);
+    return found;
+}
 
 /* The text between <keyMaterial> and </keyMaterial> of a profile, with XML's
  * escapes undone, as UTF-8. */
@@ -162,6 +203,8 @@ static int WlanCurrent(WLAN_NETWORK *network, const char **why)
         memcpy(network->ssid, ssid->ucSSID, ssid->uSSIDLength);
         network->ssid_length = ssid->uSSIDLength;
         network->channel = WlanChannel(client, &info->InterfaceGuid);
+        network->have_mac = WlanAdapterAddress(&info->InterfaceGuid,
+                                               network->mac);
         auth = now->wlanSecurityAttributes.dot11AuthAlgorithm;
         if (!now->wlanSecurityAttributes.bSecurityEnabled &&
             auth == DOT11_AUTH_ALGO_80211_OPEN) {

@@ -224,14 +224,14 @@ static void LinkStartNow(void)
         printf("AWDL programi adres bildirmedi; gecici bir adres kullaniliyor.\n");
     }
     if (GetEnvironmentVariableA("AXDROP_REAL_MAC", NULL, 0) > 0) {
-        UCHAR real[6];
-
-        if (ReadRealMac(real)) {
-            memcpy(g_own_address, real, 6);
+        /* The address Windows had on this network: a network that knows its
+         * devices knows that one. Never printed. */
+        if (g_mode_link.network.have_mac) {
+            memcpy(g_own_address, g_mode_link.network.mac, 6);
             g_keep_address = TRUE;
-            printf("Kartin kendi adresi kullaniliyor (deneme).\n");
+            printf("Windows'un bu agdaki adresi kullaniliyor (deneme).\n");
         } else {
-            printf("Kartin kendi adresi okunamadi.\n");
+            printf("Windows'un adresi okunamadi.\n");
         }
     }
     memset(&config, 0, sizeof(config));
