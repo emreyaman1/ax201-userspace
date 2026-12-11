@@ -721,6 +721,9 @@ public static class Checks
         link.Says("@state online 11 split open");
         Run(2);
         Expect(last.State == LinkStates.Online && !last.Shared && last.Channel == 11, "back online, now split");
+        programs.Watchers[0].Says("AIRDROP -92");
+        Run(1);
+        Expect(!link.Told.Contains("wake 15"), "split: a phone too far away does not");
         programs.Watchers[0].Says("AIRDROP -55");
         Run(1);
         Expect(link.Told.Contains("wake 15"), "split: an iPhone's advertisement wakes the AirDrop side");

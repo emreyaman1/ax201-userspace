@@ -34,6 +34,9 @@ public sealed class LinkService
         Silence = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan[] Backoff = [TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(15)];
     private const int AwdlRestarts = 3, WakeSeconds = 15;
+    // A fainter advertisement is a phone far away (a neighbour's, say): going
+    // to AirDrop's channel for it would only cost the internet.
+    private const int WakeDbm = -85;
 
     private enum Step { Idle, Starting, Asking, Connecting, Online, Releasing, Waiting }
 
@@ -228,7 +231,8 @@ public sealed class LinkService
             {
                 if (line.StartsWith("AIRDROP", StringComparison.Ordinal))
                 {
-                    if (_step == Step.Online && !_shared) _link?.Say($"wake {WakeSeconds}");
+                    var near = !int.TryParse(line.AsSpan("AIRDROP".Length).Trim(), out var dbm) || dbm >= WakeDbm;
+                    if (_step == Step.Online && !_shared && near) _link?.Say($"wake {WakeSeconds}");
                 }
                 else if (line == "BLE listening") _bluetooth = true;
                 else if (line.StartsWith("BLE ", StringComparison.Ordinal)) _bluetooth = false;

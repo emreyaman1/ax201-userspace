@@ -868,6 +868,25 @@ static void TestWpaSplit(void)
     EXPECT(SentSince(before, 0x48, &i) &&
            (w.sent[i].frame[1] & D11_POWER_MGMT) && w.sent[i].channel == 11,
            "after telling the access point we sleep");
+
+    /* Nobody on AWDL's channel for a while: home, and the internet goes on. */
+    {
+        int peek = w.sent_count;
+
+        LinkPeek(&g_link, TRUE, w.now);
+        EXPECT(g_link.away && !w.away && w.channel == 11,
+               "a peek goes home during the visit");
+        EXPECT(SentSince(peek, 0x48, &i) &&
+               !(w.sent[i].frame[1] & D11_POWER_MGMT), "saying we are awake");
+        FromWindows(internet);
+        EXPECT(LastData() >= 0 && w.sent[LastData()].channel == 11,
+               "Windows' packets go meanwhile");
+        peek = w.sent_count;
+        LinkPeek(&g_link, FALSE, w.now);
+        EXPECT(w.away && w.channel == 6 && SentSince(peek, 0x48, &i) &&
+               (w.sent[i].frame[1] & D11_POWER_MGMT),
+               "and goes back, asleep again");
+    }
     before = w.sent_count;
     FromWindows(internet);
     EXPECT(w.sent_count == before, "nothing goes up while away");
@@ -892,6 +911,16 @@ static void TestWpaSplit(void)
         LinkAwdlSeen(&g_link, w.now);
     }
     EXPECT(!g_link.away && i <= 82, "a visit ends after four minutes at most");
+
+    /* A visit also ends while at home, and there is no peek without one. */
+    LinkWake(&g_link, 5, w.now);
+    LinkPeek(&g_link, TRUE, w.now);
+    Run(30000);
+    EXPECT(!g_link.away && !g_link.peeking && w.channel == 11 &&
+           LinkOnline(&g_link) && w.offline == 0,
+           "a visit that ends at home leaves the connection as it is");
+    LinkPeek(&g_link, TRUE, w.now);
+    EXPECT(!g_link.away && !g_link.peeking, "no peek without a visit");
 }
 
 static void TestMissedMessage4(void)

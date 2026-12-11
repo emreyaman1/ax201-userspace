@@ -5,7 +5,7 @@ station can use that time. Applied by build-awdld.ps1 to upstream/owl of
 winawdl. Licensed, like OWL, under the GNU GPL version 3 or later.
 
 diff --git a/daemon/core.c b/daemon/core.c
-index 8b17ede..0f4adf5 100644
+index 8b17ede..0d98b24 100644
 --- a/daemon/core.c
 +++ b/daemon/core.c
 @@ -276,12 +276,41 @@ void awdl_send_multicast(struct ev_loop *loop, ev_timer *timer, int revents) {
@@ -18,7 +18,7 @@ index 8b17ede..0f4adf5 100644
 + * told so (channel 0), and it may spend them elsewhere; a program that is not
 + * sharing ignores that. LEAD is the time it needs to come back.
 + */
-+#define AWDL_SHARE_LEAD_US 12000
++#define AWDL_SHARE_LEAD_US 16000
 +
 +/* Whether we have to be on `chan_num` now: yes while no peer is known (to be
 + * found), and in the windows, current or about to begin, in which one is. */

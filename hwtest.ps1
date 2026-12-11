@@ -370,6 +370,8 @@ try {
             $watcher = New-Child "$out\blewatch.exe" '' 'ble'
         }
         $result['airdrop'] = Test-AirDrop $(if ($split) { 'erisim noktasi baska kanalda' } else { 'ayni kanalda' }) $link $watcher
+        if ($split) { [void](Wait-Line $link '^@visit home' 30) }
+        Write-Host "  sonrasinda ping: $(if (Test-Ping) { 'tamam' } else { 'BASARISIZ' })"
         if (-not $NoSplit) {
             $channel = if ($split) { 6 } else { $OtherChannel }
             if (-not $split -and (Get-Bluetooth) -ne 'On') {
@@ -413,6 +415,8 @@ finally {
     }
     Write-Host "Windows Wi-Fi yeniden bagli: $(if ($back) { 'evet' } else { 'HAYIR (restore.ps1 ya da yeniden baslatma)' })"
     $result['wifi-geri'] = $back
+    # How the visits went: how often the card came home during them.
+    if ($link) { $link.Lines | Where-Object { $_ -match 'eve ugradi|^@visit' } | ForEach-Object { Write-Host "  $_" } }
     foreach ($name in 'radio', 'awdld', 'airdrop', 'ble') {
         $file = Join-Path $out "hwtest-$name.txt"
         if (Test-Path $file) {
