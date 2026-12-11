@@ -914,15 +914,17 @@ static BOOL SendCommandVersion(const BOOT *boot, const char *name,
     TFD *tfd;
     ULONG total = sizeof(COMMAND_HEADER) + length;
 
-    if (index >= COMMAND_SLOTS || total > COMMAND_SLOT_BYTES) {
-        printf("Komut yuvasi yetmiyor.\n");
+    if (total > COMMAND_SLOT_BYTES) {
+        printf("Komut yuvaya sigmiyor.\n");
         return FALSE;
     }
-    g_command_next++;
+    /* The queue has TX_RING_COUNT entries and wraps; the bytes of a command
+     * need keeping only until it is answered, so fewer slots suffice. */
+    g_command_next = (g_command_next + 1) % TX_RING_COUNT;
     slot = (UCHAR *)boot->command_data.view +
-           (size_t)index * COMMAND_SLOT_BYTES;
+           (size_t)(index % COMMAND_SLOTS) * COMMAND_SLOT_BYTES;
     physical = boot->command_data.physical +
-               (ULONG64)index * COMMAND_SLOT_BYTES;
+               (ULONG64)(index % COMMAND_SLOTS) * COMMAND_SLOT_BYTES;
     memset(slot, 0, COMMAND_SLOT_BYTES);
     header = (COMMAND_HEADER *)slot;
     header->opcode = opcode;
@@ -1039,6 +1041,9 @@ static void PrintState(const char *when, const BOOT *boot)
 #include "station.h"
 #include "bridge.h"
 #include "together.h"
+#include "link.h"
+#include "wlan.h"
+#include "linkradio.h"
 
 /* Waits up to attempts * 250 ms for the driver's interface to appear. */
 static HANDLE OpenProbe(int attempts)
@@ -1061,6 +1066,8 @@ static HANDLE OpenProbe(int attempts)
     SetLastError(ERROR_FILE_NOT_FOUND);
     return INVALID_HANDLE_VALUE;
 }
+
+#include "linkmode.h"
 
 static int Fail(const char *why)
 {
@@ -1120,7 +1127,8 @@ int main(int argc, char **argv)
                "[--dry | --memory | --install <command...>]\n");
         return 2;
     }
-    g_dry = argc > 2 && strcmp(argv[2], "--dry") == 0;
+    g_dry = argc > 2 && (strcmp(argv[2], "--dry") == 0 ||
+                         strcmp(argv[2], "--link-test") == 0);
     memory_only = argc > 2 && strcmp(argv[2], "--memory") == 0;
 
     error = FwLoad(argv[1], &fw);
@@ -1141,11 +1149,21 @@ int main(int argc, char **argv)
     printf("Yukleme bellegi hazir: %d. blokta %zu KB kullanildi, "
            "context 0x%llx\n", g_current_block + 1, g_used / 1024,
            (unsigned long long)boot.context.physical);
-    if (g_dry || memory_only) {
+    if ((g_dry || memory_only) && strcmp(argv[2], "--link-test") != 0) {
         FreeBlocks();
         printf("%s bitti, donanima dokunulmadi.\nSONUC: BASARILI\n",
                g_dry ? "Kuru calisma" : "Bellek denemesi");
         return 0;
+    }
+    /* The long-running link (linkmode.h): holds the memory just taken.
+     * --link-test is the same with ordinary memory, to try the commands on a
+     * PC without the driver. */
+    if (argc > 3 && (strcmp(argv[2], "--link") == 0 ||
+                     strcmp(argv[2], "--link-test") == 0)) {
+        int code = LinkMode(&fw, &boot, argv[3]);
+
+        FreeBlocks();
+        return code;
     }
 
     if (argc > 3 && strcmp(argv[2], "--install") == 0) {

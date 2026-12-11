@@ -20,6 +20,7 @@ DRIVER_INITIALIZE DriverEntry;
 EVT_WDF_DRIVER_DEVICE_ADD EvtDeviceAdd;
 EVT_WDF_DEVICE_PREPARE_HARDWARE EvtPrepareHardware;
 EVT_WDF_DEVICE_RELEASE_HARDWARE EvtReleaseHardware;
+EVT_WDF_DEVICE_D0_EXIT EvtD0Exit;
 EVT_WDF_IO_QUEUE_IO_DEVICE_CONTROL EvtIoDeviceControl;
 EVT_WDF_FILE_CLEANUP EvtFileCleanup;
 
@@ -52,6 +53,7 @@ NTSTATUS EvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
     WDF_PNPPOWER_EVENT_CALLBACKS_INIT(&pnp);
     pnp.EvtDevicePrepareHardware = EvtPrepareHardware;
     pnp.EvtDeviceReleaseHardware = EvtReleaseHardware;
+    pnp.EvtDeviceD0Exit = EvtD0Exit;
     WdfDeviceInitSetPnpPowerEventCallbacks(DeviceInit, &pnp);
 
     WDF_FILEOBJECT_CONFIG_INIT(&file, WDF_NO_EVENT_CALLBACK,
@@ -155,6 +157,17 @@ NTSTATUS EvtReleaseHardware(WDFDEVICE Device, WDFCMRESLIST Translated)
         WdfDeviceUnmapIoSpace(Device, context->Bar0, context->Bar0Length);
         context->Bar0 = NULL;
         context->Bar0Length = 0;
+    }
+    return STATUS_SUCCESS;
+}
+
+/* Sleep, hibernation or removal: the DMA stops before the card loses power.
+ * The program using it starts the card again afterwards. */
+NTSTATUS EvtD0Exit(WDFDEVICE Device, WDF_POWER_DEVICE_STATE TargetState)
+{
+    UNREFERENCED_PARAMETER(TargetState);
+    if (GetContext(Device)->Bar0 != NULL) {
+        StopChip(Device);
     }
     return STATUS_SUCCESS;
 }

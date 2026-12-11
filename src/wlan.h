@@ -1,0 +1,195 @@
+/*
+ * What Windows is connected to right now, asked while Windows' own driver still
+ * has the card: the network's name, its channel and, for WPA2-Personal, the key
+ * of the saved profile (reading it needs administrator rights). Included by
+ * fwboot.c for the link mode (linkmode.h). The name and the key stay in this
+ * process; nothing prints them.
+ */
+#pragma once
+
+#include <wlanapi.h>
+
+typedef struct {
+    char ssid[33];
+    ULONG ssid_length;
+    BOOL secured;                   /* WPA2-Personal, else open */
+    UCHAR pmk[WPA_PMK_BYTES];
+    int channel;                    /* 0 if Windows did not say */
+} WLAN_NETWORK;
+
+/* The text between <keyMaterial> and </keyMaterial> of a profile, with XML's
+ * escapes undone, as UTF-8. */
+static BOOL WlanKeyMaterial(const WCHAR *xml, char *out, int size)
+{
+    const WCHAR *at = wcsstr(xml, L"<keyMaterial>");
+    const WCHAR *end;
+    WCHAR text[200];
+    int n = 0;
+
+    if (at == NULL || wcsstr(xml, L"<protected>true</protected>") != NULL) {
+        return FALSE;
+    }
+    at += wcslen(L"<keyMaterial>");
+    end = wcsstr(at, L"</keyMaterial>");
+    if (end == NULL) {
+        return FALSE;
+    }
+    while (at < end && n < ARRAYSIZE(text) - 1) {
+        static const struct {
+            const WCHAR *escape;
+            WCHAR value;
+        } escapes[] = { { L"&amp;", L'&' }, { L"&lt;", L'<' },
+                        { L"&gt;", L'>' }, { L"&quot;", L'"' },
+                        { L"&apos;", L'\'' } };
+        size_t k;
+        BOOL replaced = FALSE;
+
+        for (k = 0; k < ARRAYSIZE(escapes) && !replaced; k++) {
+            size_t length = wcslen(escapes[k].escape);
+
+            if (wcsncmp(at, escapes[k].escape, length) == 0) {
+                text[n++] = escapes[k].value;
+                at += length;
+                replaced = TRUE;
+            }
+        }
+        if (!replaced && wcsncmp(at, L"&#", 2) == 0) {
+            const WCHAR *digits = at + 2;
+            int base = 10;
+            WCHAR *stop = NULL;
+            long value;
+
+            if (*digits == L'x') {
+                base = 16;
+                digits++;
+            }
+            value = wcstol(digits, &stop, base);
+            if (stop != NULL && *stop == L';' && value > 0 && value < 0xffff) {
+                text[n++] = (WCHAR)value;
+                at = stop + 1;
+                replaced = TRUE;
+            }
+        }
+        if (!replaced) {
+            text[n++] = *at++;
+        }
+    }
+    text[n] = L'\0';
+    n = WideCharToMultiByte(CP_UTF8, 0, text, -1, out, size, NULL, NULL);
+    SecureZeroMemory(text, sizeof(text));
+    return n > 0;
+}
+
+/* The channel Windows' driver is on; 0 if it does not say. */
+static int WlanChannel(HANDLE client, const GUID *interface_id)
+{
+    ULONG *channel = NULL;
+    DWORD size = 0;
+    int result = 0;
+
+    if (WlanQueryInterface(client, interface_id, wlan_intf_opcode_channel_number,
+                           NULL, &size, (PVOID *)&channel, NULL) ==
+            ERROR_SUCCESS &&
+        channel != NULL && size >= sizeof(ULONG)) {
+        result = (int)*channel;
+    }
+    if (channel != NULL) {
+        WlanFreeMemory(channel);
+    }
+    return result;
+}
+
+/* Reads the key of the connection's profile and turns it into the master key. */
+static BOOL WlanKey(HANDLE client, const GUID *interface_id,
+                    const WCHAR *profile, WLAN_NETWORK *network)
+{
+    LPWSTR xml = NULL;
+    DWORD flags = WLAN_PROFILE_GET_PLAINTEXT_KEY, access = 0;
+    char passphrase[200];
+    BOOL ok = FALSE;
+
+    if (WlanGetProfile(client, interface_id, profile, NULL, &xml, &flags,
+                       &access) == ERROR_SUCCESS &&
+        xml != NULL && WlanKeyMaterial(xml, passphrase, sizeof(passphrase))) {
+        ok = WpaPmk(passphrase, (const UCHAR *)network->ssid,
+                    network->ssid_length, network->pmk);
+    }
+    SecureZeroMemory(passphrase, sizeof(passphrase));
+    if (xml != NULL) {
+        SecureZeroMemory(xml, wcslen(xml) * sizeof(WCHAR));
+        WlanFreeMemory(xml);
+    }
+    return ok;
+}
+
+/* The network Windows is on. 1: a network the link can join (filled in);
+ * 0: Windows is on none (or there is no card to ask); -1: it is on one the link
+ * cannot join, and `why` says which kind. */
+static int WlanCurrent(WLAN_NETWORK *network, const char **why)
+{
+    HANDLE client = NULL;
+    DWORD negotiated = 0, i;
+    PWLAN_INTERFACE_INFO_LIST interfaces = NULL;
+    int result = 0;
+
+    memset(network, 0, sizeof(*network));
+    *why = "";
+    if (WlanOpenHandle(2, NULL, &negotiated, &client) != ERROR_SUCCESS) {
+        return 0;
+    }
+    if (WlanEnumInterfaces(client, NULL, &interfaces) != ERROR_SUCCESS) {
+        goto done;
+    }
+    for (i = 0; i < interfaces->dwNumberOfItems && result == 0; i++) {
+        const WLAN_INTERFACE_INFO *info = &interfaces->InterfaceInfo[i];
+        WLAN_CONNECTION_ATTRIBUTES *now = NULL;
+        DWORD size = 0;
+        const DOT11_SSID *ssid;
+        DOT11_AUTH_ALGORITHM auth;
+
+        if (info->isState != wlan_interface_state_connected ||
+            WlanQueryInterface(client, &info->InterfaceGuid,
+                               wlan_intf_opcode_current_connection, NULL, &size,
+                               (PVOID *)&now, NULL) != ERROR_SUCCESS ||
+            now == NULL) {
+            continue;
+        }
+        ssid = &now->wlanAssociationAttributes.dot11Ssid;
+        if (ssid->uSSIDLength == 0 || ssid->uSSIDLength > 32) {
+            WlanFreeMemory(now);
+            continue;
+        }
+        memcpy(network->ssid, ssid->ucSSID, ssid->uSSIDLength);
+        network->ssid_length = ssid->uSSIDLength;
+        network->channel = WlanChannel(client, &info->InterfaceGuid);
+        auth = now->wlanSecurityAttributes.dot11AuthAlgorithm;
+        if (!now->wlanSecurityAttributes.bSecurityEnabled &&
+            auth == DOT11_AUTH_ALGO_80211_OPEN) {
+            result = 1;
+        } else if (auth == DOT11_AUTH_ALGO_RSNA_PSK ||
+                   auth == DOT11_AUTH_ALGO_WPA3_SAE) {
+            /* A WPA3 network that also takes WPA2 is joined with WPA2. */
+            network->secured = TRUE;
+            if (WlanKey(client, &info->InterfaceGuid, now->strProfileName,
+                        network)) {
+                result = 1;
+            } else {
+                *why = "key-unreadable";
+                result = -1;
+            }
+        } else {
+            *why = auth == DOT11_AUTH_ALGO_RSNA ||
+                           auth == DOT11_AUTH_ALGO_WPA3
+                       ? "enterprise"
+                       : "old-security";
+            result = -1;
+        }
+        WlanFreeMemory(now);
+    }
+done:
+    if (interfaces != NULL) {
+        WlanFreeMemory(interfaces);
+    }
+    WlanCloseHandle(client, NULL);
+    return result;
+}

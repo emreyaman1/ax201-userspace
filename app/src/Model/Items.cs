@@ -55,8 +55,8 @@ public sealed class FileItem : Observable
     /// <summary>Set on the still of a Live Photo: opens the video stored beside it.</summary>
     public ICommand? PlayVideo { get; init; }
     public bool HasVideo => PlayVideo is not null;
-    public string Hint => HasVideo ? $"{Name}, a Live Photo" : Name;
-    public string RemoveName => $"Remove {Name}";
+    public string Hint => HasVideo ? L.T($"{Name}, a Live Photo", $"{Name}, Canlı Fotoğraf") : Name;
+    public string RemoveName => L.T($"Remove {Name}", $"{Name} dosyasını çıkar");
 
     public ImageSource? Thumbnail { get => _thumbnail; private set => Set(ref _thumbnail, value); }
 
@@ -105,7 +105,7 @@ public sealed class PeerModel(string id, string name, string? model) : Observabl
     public bool IsBusy => State is PeerState.Asking or PeerState.Sending or PeerState.Finishing;
     public bool IsProblem => State is PeerState.Declined or PeerState.Failed;
     public bool IsSent => State == PeerState.Sent;
-    public string StopName => $"Stop sending to {Name}";
+    public string StopName => L.T($"Stop sending to {Name}", $"{Name} cihazına göndermeyi durdur");
     /// <summary>There are files in hand and this device is free to take them.</summary>
     public bool CanSend
     {
@@ -126,7 +126,7 @@ public sealed class TrustedModel(KnownDevice device)
     public string Name => Device.Name;
     public string Glyph => Words.Glyph(Words.KindOfDevice(Device.Model.Length > 0 ? Device.Model : null));
     public ICommand? Forget { get; init; }
-    public string ForgetName => $"Stop always accepting from {Name}";
+    public string ForgetName => L.T($"Stop always accepting from {Name}", $"{Name} cihazını artık hep kabul etme");
 }
 
 /// <summary>What a device sent, once it is stored: a notice that leads to it.</summary>
@@ -141,8 +141,10 @@ public sealed class ArrivalModel
     public ICommand? Press { get; init; }
     public ICommand? Reveal { get; init; }
     public ICommand? Dismiss { get; init; }
-    public string PressLabel => Single ? "Open" : "Show in folder";
-    public string PressName => Single ? $"Open {File.Name}" : "Show what arrived in its folder";
+    public string PressLabel => Single ? L.T("Open", "Aç") : L.T("Show in folder", "Klasörde göster");
+    public string PressName => Single
+        ? L.T($"Open {File.Name}", $"{File.Name} dosyasını aç")
+        : L.T("Show what arrived in its folder", "Gelenleri klasöründe göster");
 }
 
 public enum IncomingState { Asking, Receiving, Lost }
@@ -169,7 +171,7 @@ public sealed class IncomingModel : Observable
     public ICommand? Dismiss { get; init; }
     /// <summary>Accepts this request and every later one from its device.</summary>
     public ICommand? Always { get; init; }
-    public string AlwaysLabel => $"Always accept from {Sender}";
+    public string AlwaysLabel => L.T($"Always accept from {Sender}", $"{Sender} cihazını hep kabul et");
 
     /// <summary>The device gave a name and is not always accepted yet.</summary>
     public bool CanAlways
@@ -199,8 +201,8 @@ public sealed class IncomingModel : Observable
     public bool IsLost => State == IncomingState.Lost;
     public string Headline => State switch
     {
-        IncomingState.Asking => $"{Sender} wants to send you {What}",
-        IncomingState.Receiving => $"{Sender} is sending you {What}",
-        _ => $"The transfer from {Sender} stopped",
+        IncomingState.Asking => L.T($"{Sender} wants to send you {What}", $"{Sender} sana {What} göndermek istiyor"),
+        IncomingState.Receiving => L.T($"{Sender} is sending you {What}", $"{Sender} sana {What} gönderiyor"),
+        _ => L.T($"The transfer from {Sender} stopped", $"{Sender} cihazından aktarım yarıda kaldı"),
     };
 }

@@ -51,7 +51,7 @@ Copy-Item "$PSScriptRoot\airdrop\*.py", "$PSScriptRoot\airdrop\LICENSE" "$out\ai
 Copy-Item "$PSScriptRoot\scripts\airdrop-beacon.ps1" "$out\scripts"
 Copy-Item "$awdl\awdld.exe", "$awdl\wintun.dll" "$out\awdl"
 Copy-Item "$PSScriptRoot\build-awdld.ps1" "$out\awdl"
-Copy-Item "$built\fwboot.exe" "$out\radio"
+Copy-Item "$built\fwboot.exe", "$built\blewatch.exe" "$out\radio"
 Copy-Item "$cat\axprobe.dll", "$cat\axprobe.inf", "$cat\axprobe.cat" "$out\driver"
 Copy-Item "$PSScriptRoot\installer\install.cmd", "$PSScriptRoot\installer\install.ps1", `
     "$PSScriptRoot\installer\uninstall.cmd", "$PSScriptRoot\installer\uninstall.ps1" $out

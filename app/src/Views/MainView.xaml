@@ -2,6 +2,7 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:t="clr-namespace:Axdrop.Theme"
+             xmlns:v="clr-namespace:Axdrop.Views"
              x:Name="Root" Focusable="False" AllowDrop="True"
              Background="{DynamicResource Table}" Foreground="{DynamicResource Ink}"
              FontFamily="{StaticResource FontText}" FontSize="14"
@@ -81,14 +82,18 @@
 
       <DockPanel Margin="22,8,14,4" MaxWidth="604">
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-          <t:Switch x:Name="RadioSwitch" Content="Radio" Checked="OnRadioSwitch" Unchecked="OnRadioSwitch"
-                    IsChecked="{Binding RadioOn, Mode=OneWay}" AutomationProperties.Name="Radio" />
+          <t:Switch x:Name="RadioSwitch" Content="{Binding SwitchLabel}" Checked="OnRadioSwitch" Unchecked="OnRadioSwitch"
+                    IsChecked="{Binding RadioOn, Mode=OneWay}" AutomationProperties.Name="{Binding SwitchLabel}" />
           <Button x:Name="SettingsButton" Style="{StaticResource IconButton}" t:Plate.Glyph="&#xE713;"
-                  Margin="6,0,0,0" Command="{Binding OpenSettings}" ToolTip="Settings"
-                  AutomationProperties.Name="Settings" />
+                  Margin="6,0,0,0" Command="{Binding OpenSettings}" ToolTip="{x:Static v:Texts.Settings}"
+                  AutomationProperties.Name="{x:Static v:Texts.Settings}" />
         </StackPanel>
-        <TextBlock Style="{StaticResource Soft}" Text="{Binding Presence}" VerticalAlignment="Center"
-                   TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+        <StackPanel VerticalAlignment="Center">
+          <TextBlock Style="{StaticResource Soft}" Text="{Binding Presence}" TextWrapping="NoWrap"
+                     TextTrimming="CharacterEllipsis" />
+          <TextBlock Style="{StaticResource Soft}" Text="{Binding NetworkLine}" TextWrapping="Wrap"
+                     Visibility="{Binding HasNetworkLine, Converter={StaticResource Shown}}" />
+        </StackPanel>
       </DockPanel>
 
       <!-- Across the table: devices, and what they want to send. -->
@@ -106,9 +111,9 @@
                     <TextBlock Style="{StaticResource Figures}" Margin="0,3,0,0" Text="{Binding Status}" />
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0"
                                 Visibility="{Binding IsAsking, Converter={StaticResource Shown}}">
-                      <Button Style="{StaticResource RaisedButton}" Content="Decline" Margin="0,0,10,0"
+                      <Button Style="{StaticResource RaisedButton}" Content="{x:Static v:Texts.Decline}" Margin="0,0,10,0"
                               Command="{Binding Decline}" />
-                      <Button Style="{StaticResource AccentButton}" Content="Accept"
+                      <Button Style="{StaticResource AccentButton}" Content="{x:Static v:Texts.Accept}"
                               Command="{Binding Accept}" />
                     </StackPanel>
                     <Button Style="{StaticResource TextButton}" HorizontalAlignment="Right" Margin="0,8,-8,-6"
@@ -116,7 +121,7 @@
                             Visibility="{Binding ShowsAlways, Converter={StaticResource Shown}}">
                       <TextBlock Text="{Binding AlwaysLabel}" TextTrimming="CharacterEllipsis" />
                     </Button>
-                    <Button Style="{StaticResource TextButton}" Content="Dismiss" HorizontalAlignment="Right"
+                    <Button Style="{StaticResource TextButton}" Content="{x:Static v:Texts.Dismiss}" HorizontalAlignment="Right"
                             Margin="0,6,-8,-6" Command="{Binding Dismiss}"
                             Visibility="{Binding IsLost, Converter={StaticResource Shown}}" />
                   </StackPanel>
@@ -141,14 +146,14 @@
                   <TextBlock Text="{Binding PanelActionLabel}" />
                 </StackPanel>
               </Button>
-              <Button Style="{StaticResource TextButton}" Content="Open the logs" Margin="12,0,0,0"
+              <Button Style="{StaticResource TextButton}" Content="{x:Static v:Texts.OpenLogs}" Margin="12,0,0,0"
                       Command="{Binding OpenLog}"
                       Visibility="{Binding PanelHasLog, Converter={StaticResource Shown}}" />
             </StackPanel>
           </StackPanel>
 
           <StackPanel Visibility="{Binding ShowsNearby, Converter={StaticResource Shown}}">
-            <TextBlock Style="{StaticResource Label}" Text="Nearby" Margin="2,2,0,8" />
+            <TextBlock Style="{StaticResource Label}" Text="{x:Static v:Texts.Nearby}" Margin="2,2,0,8" />
             <ItemsControl ItemsSource="{Binding Peers}" Focusable="False">
               <ItemsControl.ItemTemplate>
                 <DataTemplate>
@@ -186,10 +191,10 @@
                       <Border Grid.Column="2" CornerRadius="10" Padding="14,7" Margin="12,0,0,0"
                               VerticalAlignment="Center" Background="{DynamicResource Accent}"
                               Visibility="{Binding ShowsSend, Converter={StaticResource Shown}}">
-                        <TextBlock Text="Send" FontWeight="SemiBold" Foreground="{DynamicResource OnAccent}" />
+                        <TextBlock Text="{x:Static v:Texts.Send}" FontWeight="SemiBold" Foreground="{DynamicResource OnAccent}" />
                       </Border>
                       <Button Grid.Column="2" Style="{StaticResource IconButton}" t:Plate.Glyph="&#xE711;"
-                              Margin="8,0,-4,0" Command="{Binding Stop}" ToolTip="Stop sending"
+                              Margin="8,0,-4,0" Command="{Binding Stop}" ToolTip="{x:Static v:Texts.StopSending}"
                               AutomationProperties.Name="{Binding StopName}"
                               Visibility="{Binding IsBusy, Converter={StaticResource Shown}}" />
                       <TextBlock Grid.Column="2" Style="{StaticResource Glyph}" Text="&#xE73E;" FontSize="18"
@@ -223,9 +228,9 @@
       <StackPanel Grid.Row="2" Margin="20,0,20,20" MaxWidth="600">
         <StackPanel Margin="0,0,0,14" Visibility="{Binding HasReceived, Converter={StaticResource Shown}}">
           <DockPanel Margin="2,0,-6,6">
-            <Button DockPanel.Dock="Right" Style="{StaticResource TextButton}" Content="Open folder"
+            <Button DockPanel.Dock="Right" Style="{StaticResource TextButton}" Content="{x:Static v:Texts.OpenFolder}"
                     Command="{Binding OpenFolder}" />
-            <TextBlock Style="{StaticResource Label}" Text="Received" VerticalAlignment="Center" />
+            <TextBlock Style="{StaticResource Label}" Text="{x:Static v:Texts.Received}" VerticalAlignment="Center" />
           </DockPanel>
           <t:Well Radius="18" Fill="{DynamicResource Well}" Edge="{DynamicResource Edge}"
                   Outline="{DynamicResource Outline}" ShadeStrength="{DynamicResource ShadeStrength}"
@@ -250,10 +255,10 @@
                         </Button.RenderTransform>
                         <Button.ContextMenu>
                           <ContextMenu>
-                            <MenuItem Header="Open" Command="{Binding Press}" />
-                            <MenuItem Header="Play the video" Command="{Binding PlayVideo}"
+                            <MenuItem Header="{x:Static v:Texts.Open}" Command="{Binding Press}" />
+                            <MenuItem Header="{x:Static v:Texts.PlayVideo}" Command="{Binding PlayVideo}"
                                       Visibility="{Binding HasVideo, Converter={StaticResource Shown}}" />
-                            <MenuItem Header="Show in folder" Command="{Binding Reveal}" />
+                            <MenuItem Header="{x:Static v:Texts.ShowInFolder}" Command="{Binding Reveal}" />
                           </ContextMenu>
                         </Button.ContextMenu>
                       </Button>
@@ -273,9 +278,9 @@
           <Grid>
             <StackPanel VerticalAlignment="Center" Margin="16,20"
                         Visibility="{Binding HoldsNothing, Converter={StaticResource Shown}}">
-              <TextBlock x:Name="HandTitle" Style="{StaticResource Name}" Text="Drop files here to send them"
+              <TextBlock x:Name="HandTitle" Style="{StaticResource Name}" Text="{x:Static v:Texts.DropToSend}"
                          HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" />
-              <Button Content="Choose files" Margin="0,12,0,0" HorizontalAlignment="Center"
+              <Button Content="{x:Static v:Texts.ChooseFiles}" Margin="0,12,0,0" HorizontalAlignment="Center"
                       Command="{Binding ChooseFiles}">
                 <Button.Style>
                   <!-- The accent only while choosing files is the next thing to do. -->
@@ -290,7 +295,7 @@
                 </Button.Style>
               </Button>
               <TextBlock Style="{StaticResource Soft}" Margin="0,12,0,0" HorizontalAlignment="Center"
-                         TextAlignment="Center" Text="Ctrl+V pastes files copied in Explorer" />
+                         TextAlignment="Center" Text="{x:Static v:Texts.PasteHint}" />
             </StackPanel>
 
             <StackPanel Margin="14,14,8,10" Visibility="{Binding HasHeld, Converter={StaticResource Shown}}">
@@ -314,7 +319,7 @@
                           </ContentControl.RenderTransform>
                         </ContentControl>
                         <Button Style="{StaticResource RemoveButton}" HorizontalAlignment="Right"
-                                VerticalAlignment="Top" Command="{Binding Remove}" ToolTip="Remove"
+                                VerticalAlignment="Top" Command="{Binding Remove}" ToolTip="{x:Static v:Texts.Remove}"
                                 AutomationProperties.Name="{Binding RemoveName}" />
                       </Grid>
                     </DataTemplate>
@@ -323,10 +328,10 @@
               </ScrollViewer>
               <DockPanel Margin="2,8,0,0">
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                  <Button Style="{StaticResource TextButton}" Content="Add" Command="{Binding ChooseFiles}"
-                          AutomationProperties.Name="Add files" />
-                  <Button Style="{StaticResource TextButton}" Content="Clear" Command="{Binding ClearHeld}"
-                          AutomationProperties.Name="Clear the files" />
+                  <Button Style="{StaticResource TextButton}" Content="{x:Static v:Texts.Add}" Command="{Binding ChooseFiles}"
+                          AutomationProperties.Name="{x:Static v:Texts.AddFiles}" />
+                  <Button Style="{StaticResource TextButton}" Content="{x:Static v:Texts.Clear}" Command="{Binding ClearHeld}"
+                          AutomationProperties.Name="{x:Static v:Texts.ClearFiles}" />
                 </StackPanel>
                 <StackPanel>
                   <TextBlock Style="{StaticResource Body}" FontWeight="SemiBold" Text="{Binding HeldSummary}"
@@ -362,54 +367,54 @@
           </Grid.RowDefinitions>
           <DockPanel>
             <Button x:Name="CloseSheet" DockPanel.Dock="Right" Style="{StaticResource IconButton}"
-                    t:Plate.Glyph="&#xE711;" Command="{Binding CloseSettings}" ToolTip="Close (Esc)"
-                    AutomationProperties.Name="Close settings" />
-            <TextBlock Style="{StaticResource Title}" Text="Settings" VerticalAlignment="Center" />
+                    t:Plate.Glyph="&#xE711;" Command="{Binding CloseSettings}" ToolTip="{x:Static v:Texts.CloseEsc}"
+                    AutomationProperties.Name="{x:Static v:Texts.CloseSettings}" />
+            <TextBlock Style="{StaticResource Title}" Text="{x:Static v:Texts.Settings}" VerticalAlignment="Center" />
           </DockPanel>
           <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Focusable="False" Margin="0,14,0,10">
             <StackPanel Margin="0,0,8,0">
-              <TextBlock Style="{StaticResource Label}" Text="Name other devices see" Margin="0,0,0,6" />
+              <TextBlock Style="{StaticResource Label}" Text="{x:Static v:Texts.NameOthersSee}" Margin="0,0,0,6" />
               <TextBox x:Name="NameBox" Style="{StaticResource Field}" MaxLength="63"
                        Text="{Binding NameDraft, UpdateSourceTrigger=PropertyChanged}"
                        LostKeyboardFocus="OnNameLeft" KeyDown="OnNameKey"
-                       AutomationProperties.Name="Name other devices see" />
+                       AutomationProperties.Name="{x:Static v:Texts.NameOthersSee}" />
               <TextBlock Style="{StaticResource Soft}" Foreground="{DynamicResource Ember}" Margin="0,6,0,0"
                          Text="{Binding NameError}"
                          Visibility="{Binding HasNameError, Converter={StaticResource Shown}}" />
 
-              <TextBlock Style="{StaticResource Label}" Text="Received files go to" Margin="0,22,0,4" />
+              <TextBlock Style="{StaticResource Label}" Text="{x:Static v:Texts.ReceivedGoTo}" Margin="0,22,0,4" />
               <TextBlock Style="{StaticResource Body}" Text="{Binding Folder}" />
-              <Button Style="{StaticResource RaisedButton}" Content="Change folder" Margin="0,10,0,0"
+              <Button Style="{StaticResource RaisedButton}" Content="{x:Static v:Texts.ChangeFolder}" Margin="0,10,0,0"
                       HorizontalAlignment="Left" Command="{Binding ChangeFolder}" />
               <TextBlock Style="{StaticResource Soft}" Foreground="{DynamicResource Ember}" Margin="0,6,0,0"
                          Text="{Binding FolderError}"
                          Visibility="{Binding HasFolderError, Converter={StaticResource Shown}}" />
 
-              <TextBlock Style="{StaticResource Label}" Text="When a device wants to send files"
+              <TextBlock Style="{StaticResource Label}" Text="{x:Static v:Texts.WhenWantsToSend}"
                          Margin="0,22,0,2" />
               <!-- The two choices are one group by sharing this panel. -->
               <StackPanel>
-                <RadioButton Style="{StaticResource Choice}" Content="Ask me first"
+                <RadioButton Style="{StaticResource Choice}" Content="{x:Static v:Texts.AskFirst}"
                              IsChecked="{Binding AskFirst}" />
                 <RadioButton Style="{StaticResource Choice}" IsChecked="{Binding TakeAll}"
-                             AutomationProperties.Name="Take everything">
+                             AutomationProperties.Name="{x:Static v:Texts.TakeEverything}">
                   <StackPanel>
-                    <TextBlock Text="Take everything" />
+                    <TextBlock Text="{x:Static v:Texts.TakeEverything}" />
                     <TextBlock Style="{StaticResource Soft}"
-                               Text="Anyone in range can then put files in that folder." />
+                               Text="{x:Static v:Texts.TakeEverythingWarning}" />
                   </StackPanel>
                 </RadioButton>
               </StackPanel>
 
               <StackPanel Visibility="{Binding HasTrusted, Converter={StaticResource Shown}}">
-                <TextBlock Style="{StaticResource Label}" Text="Always accepted" Margin="0,22,0,2" />
+                <TextBlock Style="{StaticResource Label}" Text="{x:Static v:Texts.AlwaysAccepted}" Margin="0,22,0,2" />
                 <ItemsControl ItemsSource="{Binding Trusted}" Focusable="False">
                   <ItemsControl.ItemTemplate>
                     <DataTemplate>
                       <DockPanel Margin="0,2,-4,0">
                         <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}"
                                 t:Plate.Glyph="&#xE711;" Command="{Binding Forget}"
-                                ToolTip="Stop always accepting" AutomationProperties.Name="{Binding ForgetName}" />
+                                ToolTip="{x:Static v:Texts.StopAlwaysAccepting}" AutomationProperties.Name="{Binding ForgetName}" />
                         <TextBlock DockPanel.Dock="Left" Style="{StaticResource Glyph}" Margin="0,0,10,0"
                                    Foreground="{DynamicResource InkSoft}" Text="{Binding Glyph}" />
                         <TextBlock Style="{StaticResource Body}" VerticalAlignment="Center" TextWrapping="NoWrap"
@@ -419,30 +424,44 @@
                   </ItemsControl.ItemTemplate>
                 </ItemsControl>
                 <TextBlock Style="{StaticResource Soft}" Margin="0,6,0,0"
-                           Text="A device is known by the name and model it gives. Another device giving the same would be accepted too." />
+                           Text="{x:Static v:Texts.KnownByName}" />
               </StackPanel>
 
               <CheckBox Style="{StaticResource Tick}" Margin="0,22,0,0" IsChecked="{Binding ShowRequests}"
-                        AutomationProperties.Name="Show requests and arrivals on screen">
+                        AutomationProperties.Name="{x:Static v:Texts.ShowRequests}">
                 <StackPanel>
-                  <TextBlock Text="Show requests and arrivals on screen" TextWrapping="Wrap" />
+                  <TextBlock Text="{x:Static v:Texts.ShowRequests}" TextWrapping="Wrap" />
                   <TextBlock Style="{StaticResource Soft}"
-                             Text="As cards in the corner, while axdrop is not the window in front." />
+                             Text="{x:Static v:Texts.ShowRequestsHint}" />
                 </StackPanel>
               </CheckBox>
 
               <CheckBox Style="{StaticResource Tick}" Margin="0,16,0,0" IsChecked="{Binding KeepInTray}"
-                        AutomationProperties.Name="Keep receiving when the window is closed">
+                        AutomationProperties.Name="{x:Static v:Texts.KeepReceiving}">
                 <StackPanel>
-                  <TextBlock Text="Keep receiving when the window is closed" TextWrapping="Wrap" />
+                  <TextBlock Text="{x:Static v:Texts.KeepReceiving}" TextWrapping="Wrap" />
                   <TextBlock Style="{StaticResource Soft}"
-                             Text="axdrop stays in the notification area. Quit it from its icon there." />
+                             Text="{x:Static v:Texts.KeepReceivingHint}" />
                 </StackPanel>
+              </CheckBox>
+
+              <CheckBox Style="{StaticResource Tick}" Margin="0,16,0,0" IsChecked="{Binding StartWithWindows}"
+                        AutomationProperties.Name="{x:Static v:Texts.StartWithWindows}"
+                        Visibility="{Binding IsInstalled, Converter={StaticResource Shown}}">
+                <StackPanel>
+                  <TextBlock Text="{x:Static v:Texts.StartWithWindows}" TextWrapping="Wrap" />
+                  <TextBlock Style="{StaticResource Soft}" Text="{x:Static v:Texts.StartWithWindowsHint}" />
+                </StackPanel>
+              </CheckBox>
+
+              <CheckBox Style="{StaticResource Tick}" Margin="0,16,0,0" IsChecked="{Binding OpenArrivals}"
+                        AutomationProperties.Name="{x:Static v:Texts.OpenArrivals}">
+                <TextBlock Text="{x:Static v:Texts.OpenArrivals}" TextWrapping="Wrap" />
               </CheckBox>
             </StackPanel>
           </ScrollViewer>
           <DockPanel Grid.Row="2" Margin="0,0,8,0">
-            <Button DockPanel.Dock="Right" Style="{StaticResource TextButton}" Content="Project page"
+            <Button DockPanel.Dock="Right" Style="{StaticResource TextButton}" Content="{x:Static v:Texts.ProjectPage}"
                     Margin="0,0,-8,0" Command="{Binding OpenProject}" />
             <TextBlock Style="{StaticResource Soft}" Text="{Binding Version}" VerticalAlignment="Center" />
           </DockPanel>

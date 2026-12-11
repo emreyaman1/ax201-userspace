@@ -33,6 +33,15 @@ public interface IRadio
     bool FromSource { get; }
     /// <summary>The radio takes the Wi-Fi card from Windows and gives it back: an installed copy.</summary>
     bool SwapsCard { get; }
+    /// <summary>The internet connection stays while the radio is on (the link service): what is
+    /// wanted is a switch of its own, apart from how far the radio has got.</summary>
+    bool KeepsWifi => false;
+    /// <summary>With KeepsWifi: the person wants AirDrop on.</summary>
+    bool Wanted => false;
+    /// <summary>With KeepsWifi: what the connection is doing, for under the header.</summary>
+    string NetworkLine => "";
+    /// <summary>With KeepsWifi: something the person should know about, or nothing.</summary>
+    string Warning => "";
     event Action Changed;
 
     void Start();
@@ -41,6 +50,10 @@ public interface IRadio
     void GiveWifiBack();
     /// <summary>The AWDL adapter came up or went away.</summary>
     void Linked(bool up);
+    /// <summary>The app is about to end: nothing is to go on without it.</summary>
+    void Retire()
+    {
+    }
 }
 
 /// <summary>What the model asks of Windows.</summary>
@@ -51,6 +64,8 @@ public interface IDesk
     IReadOnlyList<string> ClipboardFiles();
     void Open(string path);
     void Reveal(string path);
+    /// <summary>Windows starts the app, in the notification area, when this person signs in.</summary>
+    bool StartsWithWindows { get; set; }
     Task<ImageSource?> Thumbnail(string path);
     /// <summary>Runs `action` once, after `delay`, on the model's thread.</summary>
     void Later(TimeSpan delay, Action action);
@@ -71,6 +86,10 @@ public sealed class AppSettings
     public string? Name { get; set; }
     public string? Folder { get; set; }
     public bool Ask { get; set; } = true;
+    /// <summary>The person wants AirDrop on (an installed copy turns it on by itself).</summary>
+    public bool On { get; set; } = true;
+    /// <summary>A received photo or video opens by itself.</summary>
+    public bool OpenArrivals { get; set; }
     public List<KnownDevice> AlwaysAccept { get; set; } = [];
     /// <summary>A request shows on screen while the window is not in front.</summary>
     public bool ShowRequests { get; set; } = true;

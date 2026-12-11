@@ -42,6 +42,9 @@ static struct {
 /* Where received frames go besides being counted; NULL for nowhere. */
 static void (*g_frame_sink)(const UCHAR *frame, ULONG length, int dbm,
                             BOOL padded);
+/* The firmware's status word of the frame being given to the sink: checksum,
+ * overrun and decryption (IWX_RX_MPDU_RES_STATUS_*). */
+static ULONG g_frame_status;
 
 /* Length of the 802.11 header of a data or management frame, or 0. */
 static ULONG FrameHeaderLength(const UCHAR *f, ULONG n)
@@ -240,6 +243,7 @@ static void HandleFrame(const UCHAR *p, ULONG size)
         NoteSender(frame + 10);
     }
     if (g_frame_sink != NULL) {
+        g_frame_status = status;
         g_frame_sink(frame, length, p[32] ? -(int)p[32] : -110,
                      (p[3] & 0x20) != 0);
     }

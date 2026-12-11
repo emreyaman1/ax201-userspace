@@ -345,6 +345,11 @@ static void StationAckRates(const BSS_INFO *bss, ULONG *cck_out,
     *ofdm_out = ofdm;
 }
 
+/* What the access point granted, for the MAC context: HT and its protection
+ * mode (link.h sets these; the experiments leave them 0). */
+static BOOL g_mac_ht;
+static UCHAR g_mac_protection;
+
 /* Adds (or changes) the MAC context of type station for this access point. */
 static BOOL SendStationMac(const BOOT *boot, ULONG action, BOOL associated)
 {
@@ -382,6 +387,13 @@ static BOOL SendStationMac(const BOOT *boot, ULONG action, BOOL associated)
                                                        frames when listening wide */
     if (g_filter_override != 0) {
         mac.filter_flags = g_filter_override;
+    }
+    if (associated && g_mac_ht) {
+        mac.qos_flags = 0x1 | 0x2;          /* update EDCA, HT */
+        if (g_mac_protection == 1 || g_mac_protection == 3) {
+            /* non-members or non-HT stations around: protect HT frames */
+            mac.protection_flags = (1u << 23) | (1u << 24);
+        }
     }
     mac.data[0] = associated ? 1 : 0;
     mac.data[4] = bss->beacon_interval;

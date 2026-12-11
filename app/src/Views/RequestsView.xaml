@@ -31,8 +31,8 @@
             <StackPanel>
               <DockPanel Margin="0,0,0,10">
                 <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Margin="0,-10,-10,-10"
-                        t:Plate.Glyph="&#xE711;" Command="{Binding Dismiss}" ToolTip="Dismiss"
-                        AutomationProperties.Name="Dismiss" />
+                        t:Plate.Glyph="&#xE711;" Command="{Binding Dismiss}" ToolTip="{x:Static v:Texts.Dismiss}"
+                        AutomationProperties.Name="{x:Static v:Texts.Dismiss}" />
                 <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource Whose}"
                                   VerticalAlignment="Center" />
               </DockPanel>
@@ -56,7 +56,7 @@
                 </StackPanel>
               </Grid>
               <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
-                <Button Style="{StaticResource TextButton}" Content="Show in folder" Margin="0,0,6,0"
+                <Button Style="{StaticResource TextButton}" Content="{x:Static v:Texts.ShowInFolder}" Margin="0,0,6,0"
                         VerticalAlignment="Center" Command="{Binding Reveal}"
                         Visibility="{Binding Single, Converter={StaticResource Shown}}" />
                 <Button Style="{StaticResource RaisedButton}" Content="{Binding PressLabel}"
@@ -81,9 +81,9 @@
                          Text="{Binding Headline}" AutomationProperties.LiveSetting="Assertive" />
               <TextBlock Style="{StaticResource Figures}" Margin="0,3,0,0" Text="{Binding Status}" />
               <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
-                <Button Style="{StaticResource RaisedButton}" Content="Decline" Margin="0,0,10,0"
+                <Button Style="{StaticResource RaisedButton}" Content="{x:Static v:Texts.Decline}" Margin="0,0,10,0"
                         Command="{Binding Decline}" />
-                <Button Style="{StaticResource AccentButton}" Content="Accept" Command="{Binding Accept}" />
+                <Button Style="{StaticResource AccentButton}" Content="{x:Static v:Texts.Accept}" Command="{Binding Accept}" />
               </StackPanel>
             </StackPanel>
           </ContentControl>

@@ -263,6 +263,18 @@ static ULONG DhcpBuild(UCHAR *out, UCHAR type, ULONG transaction,
     return (ULONG)(p - out);
 }
 
+/* A REQUEST to renew a lease we hold, sent to the server that gave it: our
+ * address in the client field, nothing about the server, no broadcast. */
+static ULONG DhcpBuildRenew(UCHAR *out, ULONG transaction, const UCHAR *mac,
+                            const UCHAR *ip)
+{
+    ULONG n = DhcpBuild(out, DHCP_REQUEST, transaction, mac, NULL, NULL);
+
+    NetPutBe16(out + 10, 0);        /* a reply may come straight to us */
+    memcpy(out + 12, ip, 4);        /* ciaddr */
+    return n;
+}
+
 /* A server's reply to our transaction. */
 static BOOL DhcpParse(const UCHAR *p, ULONG length, ULONG transaction,
                       const UCHAR *mac, DHCP_REPLY *out)

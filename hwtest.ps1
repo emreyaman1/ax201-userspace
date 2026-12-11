@@ -1,0 +1,408 @@
+# Hardware test of the long-running link (src\link.h, fwboot --link): the card
+# joins the Wi-Fi network this PC is on, Windows uses it for the internet, an
+# iPhone sends a photo by AirDrop while pings and a download keep going, and the
+# card goes back to Windows. With Bluetooth on it then tries the harder case, an
+# access point on another channel than AirDrop's. Run build.ps1 and
+# build-awdld.ps1 first. Messages are Turkish in ASCII.
+#   -ConnectOnly   connection and internet only (for a WPA2 network, say)
+#   -NoSplit       without the other-channel case
+#   -OtherChannel  the channel of that case (default 11)
+param([switch]$ConnectOnly, [switch]$NoSplit, [int]$OtherChannel = 11)
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'    # a progress bar slows PS 5.1 downloads
+
+$admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+    ).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $admin) {
+    Start-Process powershell.exe -Verb RunAs -ArgumentList `
+        "-NoProfile -NoExit -ExecutionPolicy Bypass -File `"$PSCommandPath`" $(if ($ConnectOnly) { '-ConnectOnly' }) $(if ($NoSplit) { '-NoSplit' }) -OtherChannel $OtherChannel"
+    return
+}
+
+$hardware = 'PCI\VEN_8086&DEV_43F0'
+$subject = 'CN=axprobe local test'
+$out = Join-Path $env:USERPROFILE 'axprobe-build'
+$signed = Join-Path $out 'signed'
+$kit = "${env:ProgramFiles(x86)}\Windows Kits\10"
+$signtool = "$kit\bin\10.0.26100.0\x64\signtool.exe"
+$inf2cat = "$kit\bin\10.0.26100.0\x86\Inf2Cat.exe"
+$devcon = "$kit\Tools\10.0.26100.0\x64\devcon.exe"
+$awdlDir = Join-Path $env:USERPROFILE 'awdl-build\winawdl\build\awdl'
+$awdld = Join-Path $awdlDir 'awdld.exe'
+$wintun = Join-Path $awdlDir 'wintun.dll'
+$firewall = Join-Path $env:USERPROFILE 'awdl-build\winawdl\scripts\airdrop-firewall.ps1'
+$firmware = "$PSScriptRoot\firmware\iwlwifi-QuZ-a0-hr-b0-77.ucode"
+$python = Join-Path $env:LOCALAPPDATA 'Programs\Python\Python313\python.exe'
+if (-not (Test-Path $python)) { $python = (Get-Command python).Source }
+$received = Join-Path $env:USERPROFILE 'AirDropAlinan'
+$log = "$PSScriptRoot\sonuc-baglanti.txt"
+
+foreach ($f in "$out\package\axprobe.dll", "$out\fwboot.exe", "$out\blewatch.exe", $awdld, $wintun, $firewall, $firmware,
+    $signtool, $inf2cat, $devcon, "$PSScriptRoot\airdrop\engine.py") {
+    if (-not (Test-Path $f)) { throw "Eksik dosya: $f (once build.ps1 / build-awdld.ps1 / fetch-firmware.ps1)" }
+}
+if ((Get-FileHash $firmware -Algorithm SHA256).Hash -ne '8F1B9BB98739A402D8414B7855B2C42256550EDE329D06947D0F431F538DDE77') {
+    throw "Firmware dosyasi beklenen dosya degil: $firmware"
+}
+$card = Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -like "$hardware*" } | Select-Object -First 1
+if (-not $card) { throw 'Intel AX201 karti bulunamadi.' }
+if (Get-Process axdrop -ErrorAction SilentlyContinue) {
+    throw 'AXDrop calisiyor: once bildirim alanindaki simgesinden kapatin (hicbir sey degistirilmedi).'
+}
+$netsh = netsh wlan show interfaces
+if (-not ($netsh | Where-Object { $_ -match '^\s*SSID\s*:' })) {
+    throw 'Bilgisayar su an bir Wi-Fi aginda degil. (Onceki deneme yarida kaldiysa restore.ps1 calistirin.)'
+}
+
+function Get-Bluetooth {
+    try {
+        [void][Windows.Devices.Radios.Radio, Windows.System.Devices, ContentType = WindowsRuntime]
+        Add-Type -AssemblyName System.Runtime.WindowsRuntime
+        $asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+                $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and
+                $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
+        $task = $asTask.MakeGenericMethod([System.Collections.Generic.IReadOnlyList[Windows.Devices.Radios.Radio]]).Invoke(
+            $null, @([Windows.Devices.Radios.Radio]::GetRadiosAsync()))
+        [void]$task.Wait(5000)
+        $radio = $task.Result | Where-Object { $_.Kind -eq 'Bluetooth' } | Select-Object -First 1
+        if ($radio) { return "$($radio.State)" }
+    } catch { }
+    return 'bilinmiyor'
+}
+
+Write-Host 'GERCEK CIHAZ DENEMESI. Sunlari yapar:'
+Write-Host ' 1. Gecici bir sertifika olusturup guvenilen listesine ekler, deneme surucusunu kurar.'
+Write-Host ' 2. Wi-Fi kartini bu bilgisayarin SU AN bagli oldugu aga KENDI kodumuzla baglar'
+Write-Host '    (acik ya da WPA2 ag; sifreli agda kayitli sifre yalnizca programin belleginde kalir).'
+Write-Host '    Gecici sanal ag kartlari (AXDrop, awdl0) ve iki guvenlik duvari kurali eklenir.'
+Write-Host ' 3. Interneti sinar: ping, DNS, bir web sayfasi ve speed.cloudflare.com adresinden'
+Write-Host '    8 MB hiz denemesi (veri saklanmaz; AirDrop sirasinda bir kez daha).'
+if (-not $ConnectOnly) {
+    Write-Host " 4. AirDrop alicisini baslatir: ONAY SORMAZ, gelen dosyayi su klasore koyar,"
+    Write-Host "    acmaz: $received . HAZIR yazinca iPhone'dan bir fotograf gonderin."
+    if (-not $NoSplit) {
+        Write-Host " 5. Bluetooth acikse: kart $OtherChannel. kanaldaki erisim noktasina gecer ve bir"
+        Write-Host '    fotograf daha istenir (iPhone''da paylasim ekranini acmaniz yeterli uyaridir).'
+    }
+}
+Write-Host ' Sonda her sey kaldirilir ve Wi-Fi karti Intel surucusune geri verilir.'
+Write-Host ' Bu sirada internet sizin kodumuzdan gecer; bir sorun olursa en gec 20 dakikada'
+Write-Host ' kendiliginden geri verilir. Pencereyi KAPATMAYIN. Acik islerinizi kaydedin.'
+Write-Host " Bluetooth su an: $(Get-Bluetooth)"
+if ((Read-Host 'Devam edilsin mi? (E/H)') -notin 'E', 'e') { return }
+
+# A click in the window must not freeze the test (QuickEdit).
+$console = Add-Type -PassThru -Name Console -Namespace Win32 -MemberDefinition (
+    '[DllImport("kernel32.dll")] public static extern IntPtr GetStdHandle(int h);' +
+    '[DllImport("kernel32.dll")] public static extern bool GetConsoleMode(IntPtr h, out uint m);' +
+    '[DllImport("kernel32.dll")] public static extern bool SetConsoleMode(IntPtr h, uint m);')
+$handle = $console::GetStdHandle(-10)
+$mode = [uint32]0
+if ($console::GetConsoleMode($handle, [ref]$mode)) {
+    [void]$console::SetConsoleMode($handle, [uint32](($mode -band (-bnot 0x40)) -bor 0x80))
+}
+
+$flag = Join-Path $out 'hwtest-done.flag'
+Remove-Item $flag -ErrorAction SilentlyContinue
+Start-Process powershell.exe -WindowStyle Hidden -ArgumentList (
+    "-NoProfile -ExecutionPolicy Bypass -File `"$PSScriptRoot\test\watchdog.ps1`" -Flag `"$flag`" " +
+    "-Restore `"$PSScriptRoot\restore.ps1`" -Minutes 20")
+
+# ---- helpers ----------------------------------------------------------------
+$children = New-Object System.Collections.Generic.List[object]
+
+function New-Child([string]$Exe, [string]$Arguments, [string]$Name) {
+    $info = New-Object System.Diagnostics.ProcessStartInfo
+    $info.FileName = $Exe
+    $info.Arguments = $Arguments
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardInput = $true
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $info.StandardOutputEncoding = [Text.Encoding]::UTF8
+    $info.StandardErrorEncoding = [Text.Encoding]::UTF8
+    $info.WorkingDirectory = Split-Path $Exe
+    $process = [System.Diagnostics.Process]::Start($info)
+    $file = Join-Path $out "hwtest-$Name.txt"
+    Set-Content -Path $file -Value $null
+    $child = [pscustomobject]@{
+        Name = $Name; P = $process; File = $file; Seen = 0
+        Out = $process.StandardOutput.ReadLineAsync(); Err = $process.StandardError.ReadLineAsync()
+        Lines = New-Object System.Collections.Generic.List[string]
+    }
+    $children.Add($child)
+    return $child
+}
+
+# Every child's output is read as it comes: a full pipe would stop it.
+function Read-Children {
+    foreach ($child in $children) {
+        foreach ($stream in 'Out', 'Err') {
+            while ($child.$stream -and $child.$stream.IsCompleted) {
+                $line = $child.$stream.Result
+                if ($null -eq $line) { $child.$stream = $null; break }
+                Add-Content -Path $child.File -Value $line
+                $child.Lines.Add($line)
+                $reader = if ($stream -eq 'Out') { $child.P.StandardOutput } else { $child.P.StandardError }
+                $child.$stream = $reader.ReadLineAsync()
+            }
+        }
+    }
+}
+
+# The next line of a child that matches, within a time; $null otherwise.
+function Wait-Line($Child, [string]$Pattern, [int]$Seconds) {
+    $until = (Get-Date).AddSeconds($Seconds)
+    do {
+        Read-Children
+        while ($Child.Seen -lt $Child.Lines.Count) {
+            $line = $Child.Lines[$Child.Seen]
+            $Child.Seen++
+            if ($line -match $Pattern) { return $line }
+        }
+        if ($Child.P.HasExited) { return $null }
+        Start-Sleep -Milliseconds 100
+    } while ((Get-Date) -lt $until)
+    return $null
+}
+
+function Send-Line($Child, [string]$Line) {
+    if (-not $Child.P.HasExited) { $Child.P.StandardInput.WriteLine($Line); $Child.P.StandardInput.Flush() }
+}
+
+function Stop-Child($Child, [int]$Seconds = 10) {
+    if (-not $Child -or $Child.P.HasExited) { return }
+    try { $Child.P.StandardInput.Close() } catch { }
+    if (-not $Child.P.WaitForExit($Seconds * 1000)) { $Child.P.Kill() }
+    Read-Children
+}
+
+$pinger = New-Object System.Net.NetworkInformation.Ping
+function Test-Ping { try { return $pinger.Send('1.1.1.1', 1000).Status -eq 'Success' } catch { return $false } }
+
+function Test-Web {
+    try { return (Invoke-WebRequest -Uri 'https://example.com' -UseBasicParsing -TimeoutSec 15).StatusCode -eq 200 }
+    catch { return $false }
+}
+
+function Measure-Download {
+    $file = Join-Path $env:TEMP 'axdrop-speed.bin'
+    try {
+        $watch = [Diagnostics.Stopwatch]::StartNew()
+        Invoke-WebRequest -Uri 'https://speed.cloudflare.com/__down?bytes=8000000' -OutFile $file -UseBasicParsing -TimeoutSec 90
+        $mbit = (Get-Item $file).Length * 8 / 1e6 / $watch.Elapsed.TotalSeconds
+        return ('{0:N1} Mbit/s' -f $mbit)
+    } catch { return 'BASARISIZ: ' + $_.Exception.Message }
+    finally { Remove-Item $file -ErrorAction SilentlyContinue }
+}
+
+function Wait-Route {
+    foreach ($i in 1..30) {
+        if (Get-NetRoute -InterfaceAlias AXDrop -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue) { return $true }
+        Read-Children
+        Start-Sleep -Milliseconds 500
+    }
+    return $false
+}
+
+# Windows' side of the internet through our connection.
+function Test-Internet {
+    if (-not (Wait-Route)) { Write-Host '  AXDrop uzerinde varsayilan yol YOK'; return $false }
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    $first = $false
+    while (-not $first -and $watch.Elapsed.TotalSeconds -lt 20) { $first = Test-Ping; Read-Children }
+    if (-not $first) { Write-Host '  ping: HIC cevap yok'; return $false }
+    Write-Host ('  ilk ping cevabi: {0:N1} sn sonra' -f $watch.Elapsed.TotalSeconds)
+    $ok = 0
+    foreach ($i in 1..10) { if (Test-Ping) { $ok++ }; Read-Children; Start-Sleep -Milliseconds 200 }
+    Write-Host "  ping: $ok/10"
+    $names = @(Resolve-DnsName example.com -Type A -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress })
+    Write-Host "  DNS: $($names.Count) adres"
+    Write-Host "  web sayfasi: $(if (Test-Web) { 'tamam' } else { 'BASARISIZ' })"
+    Write-Host "  hiz denemesi: $(Measure-Download)"
+    Read-Children
+    return $ok -ge 8
+}
+
+# One AirDrop transfer, while the internet is measured.
+function Test-AirDrop([string]$Case, $Link, $Watcher) {
+    Write-Host "--- AirDrop ($Case) ---"
+    $engine = New-Child $python "-u `"$PSScriptRoot\airdrop\engine.py`" --name AX201-Test --take-all --outdir `"$received`"" "airdrop"
+    if (-not (Wait-Line $engine '"event": "receiving", "on": true' 40)) {
+        Write-Host '  AirDrop alicisi hazir olamadi.'
+        Stop-Child $engine 5
+        return $false
+    }
+    Write-Host ''
+    Write-Host '*************************************************************'
+    Write-Host '***  HAZIR. iPhone: Fotograf sec > Paylas > AirDrop    ***'
+    Write-Host '***  > AX201-Test. (Ekran acik ve kilitsiz olsun.)      ***'
+    Write-Host '***  4 dakika icinde gelmezse sonraki adima gecilir.    ***'
+    Write-Host '*************************************************************'
+    $pings = New-Object System.Collections.Generic.List[object]
+    $start = $null; $done = $null; $job = $null; $visits = 0
+    $until = (Get-Date).AddSeconds(240)
+    $lastLink = $Link.Lines.Count
+    while ((Get-Date) -lt $until) {
+        Read-Children
+        if ($Watcher) {
+            while ($Watcher.Seen -lt $Watcher.Lines.Count) {
+                if ($Watcher.Lines[$Watcher.Seen] -like 'AIRDROP*') { Send-Line $Link 'wake 15' }
+                $Watcher.Seen++
+            }
+        }
+        while ($engine.Seen -lt $engine.Lines.Count) {
+            $line = $engine.Lines[$engine.Seen]; $engine.Seen++
+            if (-not $start -and $line -match '"event": "(asked|incoming)"') {
+                $start = Get-Date
+                Write-Host '  aktarim basladi'
+                $job = Start-Job -ScriptBlock {
+                    $ProgressPreference = 'SilentlyContinue'
+                    $file = Join-Path $env:TEMP 'axdrop-during.bin'
+                    try {
+                        $watch = [Diagnostics.Stopwatch]::StartNew()
+                        Invoke-WebRequest -Uri 'https://speed.cloudflare.com/__down?bytes=8000000' -OutFile $file -UseBasicParsing -TimeoutSec 90
+                        '{0:N1} Mbit/s' -f ((Get-Item $file).Length * 8 / 1e6 / $watch.Elapsed.TotalSeconds)
+                    } catch { 'BASARISIZ: ' + $_.Exception.Message }
+                    finally { Remove-Item $file -ErrorAction SilentlyContinue }
+                }
+            }
+            if ($line -match '"event": "stored"' -and -not $done) { $done = Get-Date; Write-Host '  fotograf geldi' }
+        }
+        $at = Get-Date
+        $ok = Test-Ping
+        $pings.Add([pscustomobject]@{ T = $at; Ok = $ok })
+        if ($done -and ((Get-Date) - $done).TotalSeconds -ge 5) { break }
+        Start-Sleep -Milliseconds 200
+    }
+    if (-not $done) { Write-Host '  fotograf GELMEDI (sure doldu)' }
+    # Pings around the transfer (from its start, or all of the wait).
+    $window = @($pings | Where-Object { -not $start -or $_.T -ge $start })
+    $lost = @($window | Where-Object { -not $_.Ok }).Count
+    $gap = 0.0; $lastGood = $null
+    foreach ($p in $window) {
+        if ($p.Ok) {
+            if ($lastGood) { $gap = [Math]::Max($gap, ($p.T - $lastGood).TotalSeconds) }
+            $lastGood = $p.T
+        }
+    }
+    if ($start -and $done) { Write-Host ('  aktarim suresi: {0:N1} sn' -f ($done - $start).TotalSeconds) }
+    Write-Host ('  aktarim sirasinda ping: {0} gonderildi, {1} kayip, en uzun bosluk {2:N1} sn' -f $window.Count, $lost, $gap)
+    if ($job) {
+        $during = $job | Wait-Job -Timeout 100 | Receive-Job
+        Write-Host "  aktarim sirasinda indirme: $(if ($during) { $during } else { 'bitmedi' })"
+        Remove-Job $job -Force -ErrorAction SilentlyContinue
+    }
+    $new = @($Link.Lines | Select-Object -Skip $lastLink)
+    $visits = @($new | Where-Object { $_ -eq '@visit away' }).Count
+    if ($Watcher) { Write-Host "  AirDrop kanalina ziyaret: $visits" }
+    Stop-Child $engine 5
+    return [bool]$done
+}
+
+# ---- the test ---------------------------------------------------------------
+Start-Transcript -Path $log -Force | Out-Null
+$link = $null; $awdl = $null; $watcher = $null
+$result = [ordered]@{ 'baglanti' = $false; 'internet' = $false }
+try {
+    New-Item -ItemType Directory -Force $received | Out-Null
+    Write-Host '--- Hazirlik ---'
+    $link = New-Child "$out\fwboot.exe" "`"$firmware`" --link `"$wintun`"" 'radio'
+    if (-not (Wait-Line $link '^@memory ready' 90)) { throw 'Kart bellegi hazirlanamadi (bilgisayari yeniden baslatip deneyin).' }
+    Send-Line $link 'network'
+    $network = Wait-Line $link '^@network' 20
+    Write-Host "  Windows'un agi: $network"
+    if ($network -notmatch '^@network ok') { throw 'Bu ag desteklenmiyor ya da bagli degil.' }
+
+    if (Test-Path $signed) { Remove-Item $signed -Recurse -Force }
+    New-Item -ItemType Directory -Force $signed | Out-Null
+    Copy-Item "$out\package\*" $signed
+    $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject $subject `
+        -CertStoreLocation Cert:\LocalMachine\My -KeyExportPolicy NonExportable -NotAfter (Get-Date).AddDays(1)
+    Export-Certificate -Cert $cert -FilePath "$out\axprobe.cer" | Out-Null
+    foreach ($store in 'Root', 'TrustedPublisher') {
+        Import-Certificate -FilePath "$out\axprobe.cer" -CertStoreLocation "Cert:\LocalMachine\$store" | Out-Null
+    }
+    & $signtool sign /q /fd sha256 /sm /s My /sha1 $cert.Thumbprint "$signed\axprobe.dll"
+    if ($LASTEXITCODE -ne 0) { throw 'DLL imzalanamadi.' }
+    & $inf2cat "/driver:$signed" /os:10_RS4_X64 /uselocaltime | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Katalog olusturulamadi.' }
+    & $signtool sign /q /fd sha256 /sm /s My /sha1 $cert.Thumbprint "$signed\axprobe.cat"
+    if ($LASTEXITCODE -ne 0) { throw 'Katalog imzalanamadi.' }
+    Remove-Item "Cert:\LocalMachine\My\$($cert.Thumbprint)" -DeleteKey
+    & $firewall | Out-Null
+    Write-Host '  Wi-Fi karti deneme surucusune veriliyor...'
+    & $devcon update "$signed\axprobe.inf" $hardware | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "devcon basarisiz: $LASTEXITCODE" }
+
+    $awdl = New-Child $awdld '-c 6 -r -v' 'awdld'
+    Write-Host '--- Baglanti ---'
+    $began = Get-Date
+    Send-Line $link 'connect'
+    $online = Wait-Line $link '^@state (online|failed driver|failed card)' 90
+    if ($online -notmatch '^@state online') { throw "Aga baglanilamadi: $online" }
+    Write-Host ('  {0}  ({1:N1} sn)' -f $online, ((Get-Date) - $began).TotalSeconds)
+    $result['baglanti'] = $true
+    Write-Host '--- Internet (bizim baglantidan) ---'
+    $result['internet'] = Test-Internet
+
+    if (-not $ConnectOnly) {
+        $result['airdrop'] = Test-AirDrop 'erisim noktasi onde' $link $null
+        $bluetooth = Get-Bluetooth
+        if (-not $NoSplit) {
+            if ($bluetooth -ne 'On') {
+                Write-Host "--- Ayri kanal denemesi ATLANDI: Bluetooth $bluetooth ---"
+            } else {
+                Write-Host "--- Ayri kanal denemesi: $OtherChannel. kanaldaki erisim noktasi ---"
+                Send-Line $link 'release'
+                [void](Wait-Line $link '^@state released' 20)
+                Send-Line $link "connect $OtherChannel"
+                $online = Wait-Line $link '^@state online' 60
+                if (-not $online) {
+                    Write-Host "  $OtherChannel. kanalda erisim noktasi bulunamadi ya da baglanilamadi."
+                } else {
+                    Write-Host "  $online"
+                    $watcher = New-Child "$out\blewatch.exe" '' 'ble'
+                    Write-Host "  internet: $(if (Test-Internet) { 'tamam' } else { 'SORUN' })"
+                    $result['airdrop-ayri-kanal'] = Test-AirDrop 'ayri kanal' $link $watcher
+                    Write-Host "  eve donus sonrasi ping: $(if (Test-Ping) { 'tamam' } else { 'BASARISIZ' })"
+                }
+            }
+        }
+    }
+}
+catch {
+    Write-Host "HATA: $($_.Exception.Message)"
+}
+finally {
+    $ErrorActionPreference = 'Continue'
+    Write-Host '--- Geri alma ---'
+    if ($link) { Send-Line $link 'release'; [void](Wait-Line $link '^@state released' 20) }
+    Stop-Child $watcher 5
+    Stop-Child $link 10
+    if ($awdl -and -not $awdl.P.WaitForExit(15000)) { $awdl.P.Kill() }
+    Read-Children
+    & $firewall -Remove | Out-Null
+    & "$PSScriptRoot\restore.ps1"
+    $back = $false
+    foreach ($i in 1..60) {
+        if ((netsh wlan show interfaces) -match '^\s*SSID\s*:') { $back = $true; break }
+        Start-Sleep -Seconds 1
+    }
+    Write-Host "Windows Wi-Fi yeniden bagli: $(if ($back) { 'evet' } else { 'HAYIR (restore.ps1 ya da yeniden baslatma)' })"
+    $result['wifi-geri'] = $back
+    foreach ($name in 'radio', 'awdld', 'airdrop', 'ble') {
+        $file = Join-Path $out "hwtest-$name.txt"
+        if (Test-Path $file) {
+            Write-Host "--- $name (son satirlar) ---"
+            Get-Content $file -Tail 60 | Out-Host
+        }
+    }
+    Write-Host '--- OZET ---'
+    foreach ($key in $result.Keys) { Write-Host ('  {0,-20} {1}' -f $key, $(if ($result[$key]) { 'BASARILI' } else { 'BASARISIZ' })) }
+    New-Item -ItemType File $flag -Force | Out-Null
+    Stop-Transcript | Out-Null
+    Write-Host ''
+    Write-Host "Bitti. Kayit: $log  (pencereyi kapatabilirsiniz)"
+}

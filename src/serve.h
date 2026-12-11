@@ -24,6 +24,9 @@ static volatile LONG g_stop;
  * channel. */
 static BOOL g_together, g_away, g_address_known;
 static BOOL g_exit_on_leave;  /* service mode: end when the client has gone */
+/* The long-running link (linkmode.h): the client is told AWDL's channel and may
+ * change its address at any time. */
+static BOOL g_link_mode;
 static ULONG g_forwarded, g_filtered, g_sent_by_client, g_refused;
 
 static BOOL WINAPI OnBreak(DWORD type)
@@ -128,7 +131,10 @@ static void HandleClientMessage(const BOOT *boot, USHORT type,
         break;
     }
     case RADIO_LINK_SET_ADDRESS:
-        if (length == 6 && g_together) {
+        if (length == 6 && g_link_mode) {
+            memcpy(g_own_address, payload, 6);  /* the link follows */
+            g_address_known = TRUE;
+        } else if (length == 6 && g_together) {
             /* The station is (or will be) on this address already. */
             if (g_address_known && memcmp(g_own_address, payload, 6) != 0) {
                 printf("UYARI: AWDL programi adresini degistirdi; onay calismaz.\n");
@@ -149,9 +155,15 @@ static void HandleClientMessage(const BOOT *boot, USHORT type,
             memcpy(g_bssid_filter, payload, 6);
         }
         break;
-    case RADIO_LINK_SET_CHANNEL:
-        printf("Istemci kanal degistirmek istedi; bu surum desteklemiyor.\n");
+    case RADIO_LINK_SET_CHANNEL: {
+        static BOOL told;
+
+        if (!told) {                    /* asked many times a second */
+            told = TRUE;
+            printf("Istemci kanal degistirmek istedi; bu surum desteklemiyor.\n");
+        }
         break;
+    }
     default:
         break;
     }
@@ -208,7 +220,7 @@ static void TryAccept(void)
         return;
     }
     SetNamedPipeHandleState(g_pipe, &mode, NULL, NULL);
-    hello.channel = (UCHAR)g_channel;
+    hello.channel = (UCHAR)(g_link_mode ? 6 : g_channel);
     g_client = TRUE;
     g_had_client = TRUE;
     g_connected_at = Microseconds();

@@ -1,0 +1,454 @@
+/*
+ * fwboot --link <wintun.dll>: the long-running link of docs\always-on-plan.md.
+ * It holds the card's memory from the start, and does what the lines on its
+ * standard input say: "network" (remember what Windows is connected to),
+ * "connect" (the driver is on the card now: join that network; "connect 11"
+ * only on that channel, for tests), "wake <s>"
+ * (an iPhone wants AirDrop), "release" (let the card go back to Windows) and
+ * "quit" (also at the end of the input). It reports on standard output in lines
+ * that start with @; everything else is the log. Included by fwboot.c after
+ * link.h, wlan.h and linkradio.h.
+ */
+#pragma once
+
+#define LINK_SLEPT_MS   10000   /* a gap this long: the PC slept */
+#define LINK_WAIT_AWDL  10000   /* for the AWDL program's address */
+#define LINK_ALIVE_MS   5000    /* how often it says it is still running */
+
+static struct {
+    WLAN_NETWORK network;
+    BOOL have_network;
+    BOOL connected;                 /* the driver is open, the link runs */
+    int only_channel;               /* "connect <n>": for tests */
+    BOOL quit;
+    char line[256];
+    int line_length;
+    BOOL was_away;
+    ULONG64 last_loop, awdl_deadline, alive_at;
+    BOOL waiting_awdl;
+} g_mode_link;
+
+/* --link-test: a radio that hears nothing, for a run without the card. */
+static BOOL StubScan(void *c, int channel, const UCHAR *p, ULONG n)
+{
+    UNREFERENCED_PARAMETER(c);
+    UNREFERENCED_PARAMETER(channel);
+    UNREFERENCED_PARAMETER(p);
+    UNREFERENCED_PARAMETER(n);
+    return TRUE;
+}
+static BOOL StubJoin(void *c, const BSS_INFO *b, const UCHAR *own)
+{
+    UNREFERENCED_PARAMETER(c);
+    UNREFERENCED_PARAMETER(b);
+    UNREFERENCED_PARAMETER(own);
+    return FALSE;
+}
+static BOOL StubAssociated(void *c, const BSS_INFO *b, const D11_ASSOC *a)
+{
+    UNREFERENCED_PARAMETER(c);
+    UNREFERENCED_PARAMETER(b);
+    UNREFERENCED_PARAMETER(a);
+    return FALSE;
+}
+static BOOL StubSetKey(void *c, BOOL pairwise, int id, const UCHAR *key)
+{
+    UNREFERENCED_PARAMETER(c);
+    UNREFERENCED_PARAMETER(pairwise);
+    UNREFERENCED_PARAMETER(id);
+    UNREFERENCED_PARAMETER(key);
+    return FALSE;
+}
+static BOOL StubSend(void *c, const UCHAR *f, ULONG n, int kind, BOOL protect)
+{
+    UNREFERENCED_PARAMETER(c);
+    UNREFERENCED_PARAMETER(f);
+    UNREFERENCED_PARAMETER(n);
+    UNREFERENCED_PARAMETER(kind);
+    UNREFERENCED_PARAMETER(protect);
+    return TRUE;
+}
+static BOOL StubAway(void *c, int channel)
+{
+    UNREFERENCED_PARAMETER(c);
+    UNREFERENCED_PARAMETER(channel);
+    return FALSE;
+}
+static BOOL StubHome(void *c) { UNREFERENCED_PARAMETER(c); return TRUE; }
+static BOOL StubShare(void *c, BOOL on)
+{
+    UNREFERENCED_PARAMETER(c);
+    UNREFERENCED_PARAMETER(on);
+    return FALSE;
+}
+static void StubLeave(void *c) { UNREFERENCED_PARAMETER(c); }
+
+static const LINK_RADIO g_stub_radio = {
+    NULL, StubScan, StubJoin, StubAssociated, StubSetKey, StubSend, StubAway,
+    StubHome, StubShare, StubLeave
+};
+
+/* ---- what the host does for the link ------------------------------------ */
+
+static void LinkHostAddress(void *context, const DHCP_REPLY *lease)
+{
+    UNREFERENCED_PARAMETER(context);
+    if (g_bridge.adapter == NULL && !BridgeOpenAdapter()) {
+        printf("@state failed adapter\n");
+        return;
+    }
+    if (!BridgeApply(lease->your_ip, lease->mask, lease->router, lease->dns,
+                     lease->dns_count)) {
+        printf("@state failed adapter\n");
+        return;
+    }
+    printf("@lease applied\n");
+}
+
+static void LinkHostDeliver(void *context, const UCHAR *packet, ULONG length)
+{
+    UNREFERENCED_PARAMETER(context);
+    g_ln.last_traffic = GetTickCount64();
+    BridgeReceive(packet, length);
+}
+
+static void LinkHostState(void *context, int state, const char *detail)
+{
+    UNREFERENCED_PARAMETER(context);
+    switch (state) {
+    case LINK_SAYS_ONLINE:
+        printf("@state online %d %s %s\n", g_ln.link.bss.channel, detail,
+               g_ln.link.config.secured ? "wpa2" : "open");
+        break;
+    case LINK_SAYS_OFFLINE:
+        printf("@state offline %s\n", detail);
+        break;
+    case LINK_SAYS_FAILED:
+        printf("@state failed %s\n", detail);
+        break;
+    default:
+        printf("@state connecting %s\n", detail);
+        break;
+    }
+}
+
+static const LINK_HOST g_link_host = { NULL, LinkHostAddress, LinkHostDeliver,
+                                       LinkHostState };
+
+/* ---- the commands -------------------------------------------------------- */
+
+static void LinkCommandNetwork(void)
+{
+    WLAN_NETWORK found;
+    const char *why;
+    int result = WlanCurrent(&found, &why);
+
+    if (result == 1) {
+        g_mode_link.network = found;
+        g_mode_link.have_network = TRUE;
+        printf("@network ok %s %d\n", found.secured ? "wpa2" : "open",
+               found.channel);
+    } else if (result == 0 && g_mode_link.have_network) {
+        printf("@network ok %s %d remembered\n",
+               g_mode_link.network.secured ? "wpa2" : "open",
+               g_mode_link.network.channel);
+    } else if (result == 0) {
+        printf("@network none\n");
+    } else {
+        g_mode_link.have_network = FALSE;
+        printf("@network unsupported %s\n", why);
+    }
+    SecureZeroMemory(&found, sizeof(found));
+}
+
+/* A random locally administered address, until the AWDL program gives its. */
+static void LinkRandomAddress(UCHAR *address)
+{
+    if (WpaRandom(address, 6)) {
+        address[0] = (UCHAR)((address[0] | 0x02) & 0xfe);
+    }
+}
+
+static void LinkCommandConnect(void)
+{
+    ULONG raw_rev, rf_id, hw_rev;
+
+    if (g_mode_link.connected) {
+        return;
+    }
+    if (!g_mode_link.have_network) {
+        printf("@state failed no-network\n");
+        return;
+    }
+    if (g_dry) {                        /* --link-test: no card to open */
+        g_mode_link.connected = TRUE;
+        g_mode_link.waiting_awdl = TRUE;
+        g_mode_link.awdl_deadline = GetTickCount64() + LINK_WAIT_AWDL;
+        return;
+    }
+    g_io_failed = FALSE;
+    g_device = OpenProbe(120);          /* 30 s */
+    if (g_device == INVALID_HANDLE_VALUE) {
+        printf("@state failed driver\n");
+        return;
+    }
+    raw_rev = Rd(AXPROBE_CSR_HW_REV);
+    rf_id = Rd(AXPROBE_CSR_HW_RF_ID);
+    hw_rev = (raw_rev & 0xfff0) | ((((raw_rev << 2) & 0xc) >> 2) << 2);
+    if (g_io_failed || hw_rev != HW_REV_TYPE_QUZ ||
+        ((rf_id >> 12) & 0xfff) != RF_TYPE_HR2) {
+        CloseHandle(g_device);
+        g_device = INVALID_HANDLE_VALUE;
+        printf("@state failed card\n");
+        return;
+    }
+    g_ln.hw_rev = hw_rev;
+    g_ln.raw_rev = raw_rev;
+    g_mode_link.connected = TRUE;
+    /* The link starts at the next turn, once the AWDL program's address is
+     * known (it may be already). */
+    g_mode_link.waiting_awdl = TRUE;
+    g_mode_link.awdl_deadline = GetTickCount64() + LINK_WAIT_AWDL;
+}
+
+static void LinkStartNow(void)
+{
+    LINK_CONFIG config;
+
+    g_mode_link.waiting_awdl = FALSE;
+    if (!g_address_known) {
+        LinkRandomAddress(g_own_address);
+        printf("AWDL programi adres bildirmedi; gecici bir adres kullaniliyor.\n");
+    }
+    memset(&config, 0, sizeof(config));
+    memcpy(config.ssid, g_mode_link.network.ssid,
+           g_mode_link.network.ssid_length);
+    config.ssid_length = g_mode_link.network.ssid_length;
+    config.secured = g_mode_link.network.secured;
+    memcpy(config.pmk, g_mode_link.network.pmk, WPA_PMK_BYTES);
+    config.hint_channel = g_mode_link.network.channel;
+    config.only_channel = g_mode_link.only_channel;
+    memcpy(config.own, g_own_address, 6);
+    LinkStart(&g_ln.link, &config, GetTickCount64());
+    SecureZeroMemory(&config, sizeof(config));
+}
+
+static void LinkRelease(void)
+{
+    if (g_mode_link.connected) {
+        LinkStop(&g_ln.link, GetTickCount64());
+        LinkStopCard();
+        if (g_device != INVALID_HANDLE_VALUE) {
+            CloseHandle(g_device);
+            g_device = INVALID_HANDLE_VALUE;
+        }
+    }
+    g_mode_link.connected = FALSE;
+    g_mode_link.waiting_awdl = FALSE;
+    BridgeCloseAdapter();
+    printf("@state released\n");
+}
+
+static void LinkCommand(const char *command)
+{
+    /* Some writers put a byte order mark before the first line. */
+    if (strncmp(command, "\xef\xbb\xbf", 3) == 0) {
+        command += 3;
+    }
+    if (strcmp(command, "network") == 0) {
+        LinkCommandNetwork();
+    } else if (strcmp(command, "connect") == 0 ||
+               strncmp(command, "connect ", 8) == 0) {
+        g_mode_link.only_channel = atoi(command + 7);
+        LinkCommandConnect();
+    } else if (strncmp(command, "wake", 4) == 0) {
+        int seconds = atoi(command + 4);
+
+        if (g_mode_link.connected) {
+            LinkWake(&g_ln.link, seconds > 0 && seconds < 240 ? seconds : 15,
+                     GetTickCount64());
+        }
+    } else if (strcmp(command, "release") == 0) {
+        LinkRelease();
+    } else if (strcmp(command, "quit") == 0) {
+        g_mode_link.quit = TRUE;
+    }
+}
+
+/* Reads what has arrived on standard input without waiting. */
+static void LinkReadCommands(void)
+{
+    HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+
+    for (;;) {
+        DWORD available = 0, got = 0;
+        char c;
+
+        if (!PeekNamedPipe(input, NULL, 0, NULL, &available, NULL)) {
+            g_mode_link.quit = TRUE;        /* whoever drove us is gone */
+            return;
+        }
+        if (available == 0 || !ReadFile(input, &c, 1, &got, NULL) || got != 1) {
+            return;
+        }
+        if (c == '\n') {
+            g_mode_link.line[g_mode_link.line_length] = '\0';
+            g_mode_link.line_length = 0;
+            LinkCommand(g_mode_link.line);
+        } else if (c != '\r' &&
+                   g_mode_link.line_length < (int)sizeof(g_mode_link.line) - 1) {
+            g_mode_link.line[g_mode_link.line_length++] = c;
+        }
+    }
+}
+
+/* ---- the loop ------------------------------------------------------------ */
+
+/* The pipe to the AWDL program; frames it sends go out only while we are on
+ * its channel as a station. */
+static void LinkServeAwdl(void)
+{
+    g_away = g_mode_link.connected && g_ln.station &&
+             (g_ln.link.away ||
+              (g_ln.link.shared && g_ln.link.state >= LINK_ASSOCIATING));
+    if (g_client) {
+        ServiceClient(g_ln.boot);
+    }
+    if (!g_client && g_had_client) {
+        DropClient();
+        g_address_known = FALSE;
+    }
+    if (!g_client) {
+        TryAccept();
+    }
+    if (g_mode_link.connected && g_ln.link.started && g_address_known) {
+        LinkSetAddress(&g_ln.link, g_own_address, GetTickCount64());
+    }
+}
+
+static void LinkWindowsPackets(void)
+{
+    WINTUN_API *w = &g_bridge.api;
+    DWORD size;
+    BYTE *packet;
+    int count = 0;
+
+    if (g_bridge.session == NULL) {
+        return;
+    }
+    /* A bounded batch, so that receiving is not starved. */
+    while (count++ < 64 &&
+           (packet = w->receive(g_bridge.session, &size)) != NULL) {
+        g_ln.last_traffic = GetTickCount64();
+        LinkSendIp(&g_ln.link, packet, size, GetTickCount64());
+        w->release(g_bridge.session, packet);
+    }
+}
+
+static void LinkTurn(void)
+{
+    ULONG64 now = GetTickCount64();
+    BOOL slept = now - g_mode_link.last_loop > LINK_SLEPT_MS;
+
+    g_mode_link.last_loop = now;
+    if (g_mode_link.connected && now >= g_mode_link.alive_at) {
+        g_mode_link.alive_at = now + LINK_ALIVE_MS;
+        printf("@alive\n");
+    }
+    LinkServeAwdl();
+    if (g_mode_link.waiting_awdl) {
+        if (g_address_known || now > g_mode_link.awdl_deadline) {
+            LinkStartNow();
+        }
+        return;
+    }
+    if (!g_mode_link.connected) {
+        return;
+    }
+    if (g_io_failed) {
+        /* The card is no longer ours (removed, or the driver was replaced). */
+        LinkRelease();
+        printf("@state failed card-lost\n");
+        return;
+    }
+    if (slept && g_ln.link.started) {
+        printf("Bilgisayar uykudan uyandi; baglanti yeniden kuruluyor.\n");
+        LinkFail(&g_ln.link, "woke");
+    }
+    if (LinkCardUp()) {
+        if (!Pump(g_ln.boot)) {
+            PrintState("calisirken", g_ln.boot);
+            if (g_ln.link.state != LINK_IDLE) {
+                LinkFail(&g_ln.link, "the card reported an error");
+            }
+            LinkStopCard();
+        }
+        LinkDrain();
+    }
+    LinkWindowsPackets();
+    LinkDrain();
+    LinkTick(&g_ln.link, GetTickCount64());
+    LinkDrain();
+    if (g_ln.link.away != g_mode_link.was_away) {
+        g_mode_link.was_away = g_ln.link.away;
+        printf("@visit %s\n", g_ln.link.away ? "away" : "home");
+    }
+}
+
+/* The Windows power manager slows background programs; a network link must
+ * not be slowed. */
+static void LinkNoThrottle(void)
+{
+    PROCESS_POWER_THROTTLING_STATE state = { 0 };
+
+    state.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+    state.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED |
+                        PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
+    state.StateMask = 0;
+    SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &state,
+                          sizeof(state));
+    SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
+}
+
+static int LinkMode(const FW_IMAGE *fw, BOOT *boot, const char *wintun)
+{
+    if (!WintunLoad(wintun)) {
+        printf("@state failed wintun\n");
+        return 1;
+    }
+    memset(&g_mode_link, 0, sizeof(g_mode_link));
+    memset(&g_ln, 0, sizeof(g_ln));
+    g_ln.fw = fw;
+    g_ln.boot = boot;
+    LinkInit(&g_ln.link, g_dry ? &g_stub_radio : &g_link_radio, &g_link_host);
+    g_link_mode = g_together = TRUE;
+    g_channel = LINK_AWDL_CHANNEL;
+    SetConsoleCtrlHandler(OnBreak, TRUE);
+    LinkNoThrottle();
+    timeBeginPeriod(1);
+    TryAccept();                        /* the pipe exists from the start */
+    printf("@memory ready\n");
+    g_mode_link.last_loop = GetTickCount64();
+
+    while (!g_mode_link.quit && !g_stop) {
+        LinkReadCommands();
+        LinkTurn();
+        if (g_mode_link.connected && g_bridge.session != NULL &&
+            GetTickCount64() - g_ln.last_traffic < 2000) {
+            WaitForSingleObject(g_bridge.read_event, 1);
+        } else if (g_mode_link.connected) {
+            Sleep(5);
+        } else {
+            Sleep(50);
+        }
+    }
+
+    LinkRelease();
+    timeEndPeriod(1);
+    SecureZeroMemory(&g_mode_link.network, sizeof(g_mode_link.network));
+    if (g_pipe != INVALID_HANDLE_VALUE) {
+        CloseHandle(g_pipe);
+        g_pipe = INVALID_HANDLE_VALUE;
+    }
+    return 0;
+}

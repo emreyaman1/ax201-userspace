@@ -20,6 +20,18 @@
 #define D11_DEAUTH           0xc0
 #define D11_DATA             0x08
 #define D11_QOS_DATA         0x88
+#define D11_PROBE_REQ        0x40
+#define D11_ACTION           0xd0
+
+/* Elements. */
+#define D11_ELEM_SSID        0
+#define D11_ELEM_RATES       1
+#define D11_ELEM_DS          3
+#define D11_ELEM_HT_CAP      45
+#define D11_ELEM_RSN         48
+#define D11_ELEM_EXT_RATES   50
+#define D11_ELEM_HT_OP       61
+#define D11_ELEM_VENDOR      221
 
 /* Second byte of the frame control field. */
 #define D11_TO_DS            0x01
@@ -52,6 +64,7 @@ typedef struct {
     BOOL pmf_capable;
     BOOL ht;                    /* an HT capabilities element */
     BOOL ccmp;                  /* RSN pairwise ciphers include CCMP-128 */
+    BOOL group_ccmp;            /* RSN group cipher is CCMP-128 */
     UCHAR rates[D11_MAX_RATES]; /* supported + extended supported, raw bytes */
     int rate_count;
 } BSS_INFO;
@@ -92,6 +105,8 @@ static void D11ParseRsn(const UCHAR *e, ULONG n, BSS_INFO *bss)
     if (n < 8) {
         return;
     }
+    bss->group_ccmp = e[at] == 0x00 && e[at + 1] == 0x0f && e[at + 2] == 0xac &&
+                      e[at + 3] == 4;
     at += 4;                    /* group cipher */
     count = D11Le16(e + at);
     at += 2;
@@ -329,6 +344,177 @@ typedef struct {
     ULONG payload_length;
 } D11_PAYLOAD;
 
+/* ---- what the link (link.h) needs beyond the first experiments ---------- */
+
+/* "Is the network `ssid` here?": a probe request to everyone on this channel. */
+static ULONG D11BuildProbeReq(UCHAR *f, const UCHAR *self, USHORT sequence,
+                              const char *ssid, ULONG ssid_length)
+{
+    static const UCHAR everyone[6] = { 255, 255, 255, 255, 255, 255 };
+    static const UCHAR rates[8] = { 0x82, 0x84, 0x8b, 0x96, 0x0c, 0x12, 0x18,
+                                    0x24 };
+    static const UCHAR more[4] = { 0x30, 0x48, 0x60, 0x6c };
+    UCHAR *p = f + D11_HEADER;
+
+    D11Header(f, D11_PROBE_REQ, 0, everyone, self, everyone, sequence);
+    p = D11PutElement(p, D11_ELEM_SSID, (const UCHAR *)ssid,
+                      (UCHAR)ssid_length);
+    p = D11PutElement(p, D11_ELEM_RATES, rates, sizeof(rates));
+    p = D11PutElement(p, D11_ELEM_EXT_RATES, more, sizeof(more));
+    return (ULONG)(p - f);
+}
+
+/* What we say we can do as an HT (802.11n) station: 20 MHz only, two spatial
+ * streams (MCS 0-15), short guard interval, one receive STBC stream, frames of
+ * at most 3839 bytes, A-MPDUs up to 64 KiB. */
+static UCHAR *D11PutHtCapabilities(UCHAR *p)
+{
+    UCHAR body[26] = { 0 };
+
+    body[0] = 0x20 | 0x0c;              /* SGI 20; power save of the second
+                                           stream: disabled */
+    body[1] = 0x01;                     /* one RX STBC stream */
+    body[2] = 0x03 | (5 << 2);          /* 64 KiB A-MPDU, 4 us spacing */
+    body[3] = 0xff;                     /* MCS 0-7 */
+    body[4] = 0xff;                     /* MCS 8-15 */
+    return D11PutElement(p, D11_ELEM_HT_CAP, body, sizeof(body));
+}
+
+/* The Wi-Fi Multimedia element: without it an access point treats us as a
+ * station that has no quality of service, which HT needs. */
+static UCHAR *D11PutWmm(UCHAR *p)
+{
+    static const UCHAR body[7] = { 0x00, 0x50, 0xf2, 0x02, 0x00, 0x01, 0x00 };
+
+    return D11PutElement(p, D11_ELEM_VENDOR, body, sizeof(body));
+}
+
+/* An association request that also announces HT and WMM. */
+static ULONG D11BuildAssocReqHt(UCHAR *f, const UCHAR *bssid, const UCHAR *self,
+                                USHORT sequence, const BSS_INFO *bss,
+                                const UCHAR *rsn, ULONG rsn_length)
+{
+    ULONG n = D11BuildAssocReq(f, bssid, self, sequence, bss, rsn, rsn_length);
+    UCHAR *p = D11PutHtCapabilities(f + n);
+
+    p = D11PutWmm(p);
+    return (ULONG)(p - f);
+}
+
+/* What the access point granted. */
+typedef struct {
+    int status;
+    USHORT aid;
+    BOOL ht;                    /* it answered with HT capabilities */
+    BOOL wmm;
+    UCHAR mcs[2];               /* it receives MCS 0-7 and 8-15 */
+    BOOL sgi20;
+    BOOL stbc;                  /* it receives STBC */
+    UCHAR ampdu;                /* its A-MPDU parameters byte */
+    UCHAR protection;           /* HT operation: 0 none ... 3 mixed */
+} D11_ASSOC;
+
+/* An association response for us from this access point, with the HT parts.
+ * FALSE if it is not one. */
+static BOOL D11ParseAssocFull(const UCHAR *f, ULONG length, const UCHAR *bssid,
+                              const UCHAR *self, D11_ASSOC *out)
+{
+    USHORT aid = 0;
+    int status = D11ParseAssocResp(f, length, bssid, self, &aid);
+    const UCHAR *elements, *e;
+    ULONG left, n, at = 0;
+
+    if (status < 0) {
+        return FALSE;
+    }
+    memset(out, 0, sizeof(*out));
+    out->status = status;
+    out->aid = aid;
+    elements = f + D11_HEADER + 6;
+    left = length - (D11_HEADER + 6);
+    e = D11FindElement(elements, left, D11_ELEM_HT_CAP, &n);
+    if (e != NULL && n >= 26) {
+        out->ht = TRUE;
+        out->sgi20 = (e[0] & 0x20) != 0;
+        out->stbc = (e[1] & 0x03) != 0;
+        out->ampdu = e[2];
+        out->mcs[0] = e[3];
+        out->mcs[1] = e[4];
+    }
+    e = D11FindElement(elements, left, D11_ELEM_HT_OP, &n);
+    if (e != NULL && n >= 3) {
+        out->protection = (UCHAR)(e[2] & 0x03);
+    }
+    while (at + 2 <= left) {            /* a vendor element: there may be many */
+        ULONG len = elements[at + 1];
+
+        if (at + 2 + len > left) {
+            break;
+        }
+        if (elements[at] == D11_ELEM_VENDOR && len >= 5 &&
+            elements[at + 2] == 0x00 && elements[at + 3] == 0x50 &&
+            elements[at + 4] == 0xf2 && elements[at + 5] == 2) {
+            out->wmm = TRUE;
+        }
+        at += 2 + len;
+    }
+    return TRUE;
+}
+
+/* A QoS data frame (traffic class 0, to be acknowledged) from this station to
+ * the access point: what an HT station sends. */
+static ULONG D11BuildQosData(UCHAR *f, const UCHAR *bssid, const UCHAR *self,
+                             const UCHAR *destination, USHORT sequence,
+                             USHORT ethertype, const UCHAR *payload,
+                             ULONG payload_length, UCHAR extra_flags)
+{
+    UCHAR *p = f + D11_HEADER;
+
+    D11Header(f, D11_QOS_DATA, (UCHAR)(D11_TO_DS | extra_flags), bssid, self,
+              destination, sequence);
+    *p++ = 0;                                   /* traffic class 0 */
+    *p++ = 0;
+    *p++ = 0xaa;
+    *p++ = 0xaa;
+    *p++ = 0x03;
+    *p++ = 0x00;
+    *p++ = 0x00;
+    *p++ = 0x00;
+    *p++ = (UCHAR)(ethertype >> 8);
+    *p++ = (UCHAR)ethertype;
+    memcpy(p, payload, payload_length);
+    return (ULONG)(D11_HEADER + 2 + 8 + payload_length);
+}
+
+/* The answer "no" to an access point that wants to aggregate frames to us: we
+ * take them one by one. `request` is the whole action frame; FALSE if it is not
+ * an ADDBA request. */
+static BOOL D11BuildAddbaDecline(UCHAR *f, ULONG *length, const UCHAR *request,
+                                 ULONG request_length, const UCHAR *bssid,
+                                 const UCHAR *self, USHORT sequence)
+{
+    UCHAR *p = f + D11_HEADER;
+    const UCHAR *q = request + D11_HEADER;
+
+    if (request_length < D11_HEADER + 9 || request[0] != D11_ACTION ||
+        q[0] != 3 || q[1] != 0 || memcmp(request + 4, self, 6) != 0 ||
+        memcmp(request + 10, bssid, 6) != 0) {
+        return FALSE;
+    }
+    D11Header(f, D11_ACTION, 0, bssid, self, bssid, sequence);
+    *p++ = 3;                                   /* block acknowledgement */
+    *p++ = 1;                                   /* ADDBA response */
+    *p++ = q[2];                                /* dialog token */
+    *p++ = 37;                                  /* status: declined */
+    *p++ = 0;
+    *p++ = q[3];                                /* the parameters, back */
+    *p++ = q[4];
+    *p++ = q[5];                                /* timeout */
+    *p++ = q[6];
+    *length = (ULONG)(p - f);
+    return TRUE;
+}
+
 /* A data frame from the access point to us (not encrypted) as an Ethernet
  * payload. FALSE if it is anything else (no data, not from the access point,
  * not LLC/SNAP, an aggregate). */
@@ -361,4 +547,82 @@ static BOOL D11ParseData(const UCHAR *f, ULONG length, const UCHAR *bssid,
     out->payload = f + at + 8;
     out->payload_length = length - (at + 8);
     return TRUE;
+}
+
+typedef void (*D11_PAYLOAD_SINK)(void *context, const D11_PAYLOAD *payload);
+
+/* Every Ethernet payload of a data frame from the access point, one for a plain
+ * frame, several for an aggregate (A-MSDU). With `decrypted` the card has taken
+ * the encryption off but left the 8-byte CCMP header after the frame header
+ * (and perhaps the check at the end, which the lengths inside ignore); a
+ * protected frame the card did not decrypt is refused. Returns the number of
+ * payloads given to `sink`. */
+static int D11ForEachPayload(const UCHAR *f, ULONG length, const UCHAR *bssid,
+                             BOOL decrypted, D11_PAYLOAD_SINK sink,
+                             void *context)
+{
+    D11_PAYLOAD p;
+    ULONG at = D11_HEADER;
+    BOOL amsdu = FALSE;
+    BOOL protected_frame;
+    int count = 0;
+
+    if (length < D11_HEADER + 8 || (f[0] & 0x0c) != 0x08 ||
+        (f[0] & 0x40) != 0 ||                   /* no data (null) frames */
+        (f[1] & (D11_TO_DS | D11_FROM_DS)) != D11_FROM_DS ||
+        memcmp(f + 10, bssid, 6) != 0) {
+        return 0;
+    }
+    protected_frame = (f[1] & D11_PROTECTED) != 0;
+    if (protected_frame && !decrypted) {
+        return 0;
+    }
+    if (f[0] & 0x80) {                          /* QoS data */
+        if (length < at + 2 + 8) {
+            return 0;
+        }
+        amsdu = (f[at] & 0x80) != 0;
+        at += 2;
+        if (f[1] & 0x80) {                      /* HT control field */
+            at += 4;
+        }
+    }
+    if (protected_frame) {
+        at += 8;                                /* CCMP header */
+    }
+    if (length < at + 8) {
+        return 0;
+    }
+    if (!amsdu || (f[at] == 0xaa && f[at + 1] == 0xaa && f[at + 2] == 0x03)) {
+        /* A single frame, or a part of an aggregate the card already split. */
+        if (f[at] != 0xaa || f[at + 1] != 0xaa || f[at + 2] != 0x03) {
+            return 0;
+        }
+        memcpy(p.destination, f + 4, 6);
+        memcpy(p.source, f + 16, 6);
+        p.ethertype = (USHORT)((f[at + 6] << 8) | f[at + 7]);
+        p.payload = f + at + 8;
+        p.payload_length = length - (at + 8);
+        sink(context, &p);
+        return 1;
+    }
+    /* An aggregate: destination, source, length, then LLC/SNAP, each padded to
+     * 4 bytes. */
+    while (at + 14 + 8 <= length) {
+        ULONG n = (ULONG)((f[at + 12] << 8) | f[at + 13]);
+
+        if (n < 8 || at + 14 + n > length || f[at + 14] != 0xaa ||
+            f[at + 15] != 0xaa || f[at + 16] != 0x03) {
+            break;
+        }
+        memcpy(p.destination, f + at, 6);
+        memcpy(p.source, f + at + 6, 6);
+        p.ethertype = (USHORT)((f[at + 20] << 8) | f[at + 21]);
+        p.payload = f + at + 14 + 8;
+        p.payload_length = n - 8;
+        sink(context, &p);
+        count++;
+        at += (14 + n + 3) & ~3u;
+    }
+    return count;
 }
