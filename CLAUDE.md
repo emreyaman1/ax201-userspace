@@ -7,6 +7,26 @@ programımızla sürüp iPhone ile AirDrop yapmak; hedef: Wi-Fi kopmadan. Ayrın
 
 ## Durum (2026-12-11)
 
+### Güncel (12 Aralık gecesi): donanım denemelerinin özeti
+
+* Açık 2.4 GHz ağ (11. kanal): bağlanma, internet, AirDrop (1,4 MB, 2,6 sn) tamam.
+  Eve uğrama (`LinkPeek`, awdld yaması) kartta henüz denenmedi.
+* WPA2 (iPhone hotspot, 6. kanal, ortak kanal): bağlanma 2 sn, ping 10/10, DNS, web,
+  15 Mbit/s tamam. İlk bağlantıda firmware 3 kez çöktü (LMAC `ADVANCED_SYSASSERT`
+  0x4216, son komut TX_CMD, ~4 sn sonra); program yeniden bağlanınca düzeliyor.
+  Çöküş kaydı artık yazılıyor (`DumpErrorTable`). Kullanıcı hotspot'la AirDrop'u
+  denemek istemedi.
+* Yurt ağı (açık, yalnız 5 GHz, kanallar 40/60/140, sinyal ~-86 dBm, büyük ihtimalle
+  giriş sayfalı): rastgele MAC'le ağ bizi hemen atıyor (neden 8); Windows'un o ağdaki
+  MAC'iyle (`-RealMac`) atmıyor ama internet gelmedi (giriş sayfası?). Okul ağları:
+  kurumsal girişli (EAP) ağlar yapılmadı. 5 GHz'den AirDrop'a atlayışta firmware çöküyor:
+  o zaman ziyaret eve uğramadan geçer.
+* TUZAK (bulundu, düzeltildi): `build.ps1` `axprobe-build`'i siler; eski denemelerin
+  20 dk'lık bekçisi bayrağı bulamayıp sonraki denemenin programlarını öldürüyordu.
+  Bayraklar artık `%USERPROFILE%\axprobe-flags`.
+* `hwtest.ps1`: `-ConnectOnly`, `-RealMac`, `-LoginPause`, `-NoSplit`. Radyo
+  programı `@stuck`/`@crash` ofsetini yazar (`axprobe-build\fwboot.map`).
+
 ### Devam notu (11 Aralık akşamı, kullanım limiti bitince)
 
 Her zaman açık bağlantı yazıldı (`docs/always-on-plan.md`: `src/link.h`,
