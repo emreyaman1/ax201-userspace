@@ -385,10 +385,15 @@ static void LinkWindowsPackets(void)
     }
 }
 
+static volatile ULONG64 g_turn_at;     /* when the loop last went round */
+static HANDLE g_main_thread;
+
 static void LinkTurn(void)
 {
     ULONG64 now = GetTickCount64();
     BOOL slept = now - g_mode_link.last_loop > LINK_SLEPT_MS;
+
+    g_turn_at = now;
 
     g_mode_link.last_loop = now;
     if (g_mode_link.connected && now >= g_mode_link.alive_at) {
@@ -442,6 +447,60 @@ static void LinkTurn(void)
     }
 }
 
+/* A stuck or crashing link program says where, as an offset into its image
+ * (the linker's map file names the function). */
+
+/* Written straight to the pipe: the program may be stuck inside printf. */
+static void LinkSayNow(const char *text)
+{
+    DWORD put;
+
+    WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), text, (DWORD)strlen(text), &put,
+              NULL);
+}
+
+static LONG WINAPI LinkCrashed(EXCEPTION_POINTERS *info)
+{
+    char text[80];
+
+    if (info->ExceptionRecord->ExceptionCode >= 0xc0000000u) {
+        sprintf_s(text, sizeof(text), "\n@crash 0x%08lx 0x%llx\n",
+                  info->ExceptionRecord->ExceptionCode,
+                  (unsigned long long)((ULONG64)
+                      info->ExceptionRecord->ExceptionAddress -
+                      (ULONG64)GetModuleHandleA(NULL)));
+        LinkSayNow(text);
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+static DWORD WINAPI LinkWatchdog(LPVOID unused)
+{
+    UNREFERENCED_PARAMETER(unused);
+    for (;;) {
+        Sleep(1000);
+        if (g_mode_link.connected && g_turn_at != 0 &&
+            GetTickCount64() - g_turn_at > 3000) {
+            CONTEXT context;
+
+            memset(&context, 0, sizeof(context));
+            context.ContextFlags = CONTEXT_CONTROL;
+            if (SuspendThread(g_main_thread) != (DWORD)-1) {
+                if (GetThreadContext(g_main_thread, &context)) {
+                    char text[48];
+
+                    sprintf_s(text, sizeof(text), "\n@stuck 0x%llx\n",
+                              (unsigned long long)(context.Rip -
+                                  (ULONG64)GetModuleHandleA(NULL)));
+                    LinkSayNow(text);
+                }
+                ResumeThread(g_main_thread);
+            }
+            g_turn_at = GetTickCount64();       /* say it again in 3 s */
+        }
+    }
+}
+
 /* The Windows power manager slows background programs; a network link must
  * not be slowed. */
 static void LinkNoThrottle(void)
@@ -474,6 +533,10 @@ static int LinkMode(const FW_IMAGE *fw, BOOT *boot, const char *wintun)
     SetConsoleCtrlHandler(OnBreak, TRUE);
     LinkNoThrottle();
     timeBeginPeriod(1);
+    AddVectoredExceptionHandler(0, LinkCrashed);
+    DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(),
+                    &g_main_thread, 0, FALSE, DUPLICATE_SAME_ACCESS);
+    CreateThread(NULL, 0, LinkWatchdog, NULL, 0, NULL);
     TryAccept();                        /* the pipe exists from the start */
     printf("@memory ready\n");
     g_mode_link.last_loop = GetTickCount64();

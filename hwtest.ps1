@@ -372,7 +372,7 @@ try {
     # "failed" comes after three tries: no need to wait out the whole time.
     $online = Wait-Line $link '^@state (online|failed)' 90
     if ($online -notmatch '^@state online') {
-        $link.Lines | Where-Object { $_ -match '^(@state|Istasyon)|alindi:|gonderildi:|istasyon ozeti|neden kodu' } |
+        $link.Lines | Where-Object { $_ -match '^(@state|@stuck|@crash|Istasyon)|alindi:|gonderildi:|istasyon ozeti|neden kodu' } |
             Select-Object -Last 20 | ForEach-Object { Write-Host "  $_" }
         throw "Aga baglanilamadi: $online"
     }
@@ -429,7 +429,10 @@ catch {
 finally {
     $ErrorActionPreference = 'Continue'
     Write-Host '--- Geri alma ---'
-    if ($link) { Send-Line $link 'release'; [void](Wait-Line $link '^@state released' 20) }
+    if ($link) {
+        Write-Host "  radio programi: $(if ($link.P.HasExited) { 'BITMIS, cikis kodu ' + $link.P.ExitCode } else { 'calisiyor' })"
+        Send-Line $link 'release'; [void](Wait-Line $link '^@state released' 20)
+    }
     Stop-Child $watcher 5
     Stop-Child $link 10
     if ($awdl -and -not $awdl.P.WaitForExit(15000)) { $awdl.P.Kill() }
