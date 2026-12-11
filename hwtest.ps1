@@ -7,9 +7,11 @@
 #   -ConnectOnly   connection and internet only (for a WPA2 network, say)
 #   -NoSplit       without the other-channel case
 #   -OtherChannel  the channel of that case (default 11)
+#   -LoginPause    if the internet does not answer, wait while the user opens a
+#                  browser (a login page may appear), then test again
 #   -RealMac       join with the card's own hardware address (some networks
 #                  know only their devices)
-param([switch]$ConnectOnly, [switch]$NoSplit, [int]$OtherChannel = 11, [switch]$RealMac)
+param([switch]$ConnectOnly, [switch]$NoSplit, [int]$OtherChannel = 11, [switch]$RealMac, [switch]$LoginPause)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'    # a progress bar slows PS 5.1 downloads
 
@@ -17,7 +19,7 @@ $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
     ).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $admin) {
     Start-Process powershell.exe -Verb RunAs -ArgumentList `
-        "-NoProfile -NoExit -ExecutionPolicy Bypass -File `"$PSCommandPath`" $(if ($ConnectOnly) { '-ConnectOnly' }) $(if ($NoSplit) { '-NoSplit' }) $(if ($RealMac) { '-RealMac' }) -OtherChannel $OtherChannel"
+        "-NoProfile -NoExit -ExecutionPolicy Bypass -File `"$PSCommandPath`" $(if ($ConnectOnly) { '-ConnectOnly' }) $(if ($NoSplit) { '-NoSplit' }) $(if ($RealMac) { '-RealMac' }) $(if ($LoginPause) { '-LoginPause' }) -OtherChannel $OtherChannel"
     return
 }
 
@@ -222,7 +224,23 @@ function Test-Internet {
     $watch = [Diagnostics.Stopwatch]::StartNew()
     $first = $false
     while (-not $first -and $watch.Elapsed.TotalSeconds -lt 20) { $first = Test-Ping; Read-Children }
-    if (-not $first) { Write-Host '  ping: HIC cevap yok'; return $false }
+    if (-not $first) {
+        Write-Host '  ping: HIC cevap yok'
+        $gateway = (Get-NetRoute -InterfaceAlias AXDrop -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Select-Object -First 1).NextHop
+        $router = $false
+        if ($gateway) { try { $router = $pinger.Send($gateway, 1500).Status -eq 'Success' } catch { } }
+        Write-Host "  yonlendirici ping: $(if ($router) { 'cevap var' } else { 'cevap yok' })"
+        $names = @(Resolve-DnsName example.com -Type A -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress })
+        Write-Host "  DNS: $($names.Count) adres"
+        try {
+            $r = Invoke-WebRequest -Uri 'http://neverssl.com' -UseBasicParsing -TimeoutSec 10 -MaximumRedirection 0 -ErrorAction Stop
+            Write-Host "  http: $($r.StatusCode)"
+        } catch {
+            $c = $_.Exception.Response
+            Write-Host ('  http: ' + $(if ($c) { [int]$c.StatusCode } else { 'cevap yok' }))
+        }
+        return $false
+    }
     Write-Host ('  ilk ping cevabi: {0:N1} sn sonra' -f $watch.Elapsed.TotalSeconds)
     $ok = 0
     foreach ($i in 1..10) { if (Test-Ping) { $ok++ }; Read-Children; Start-Sleep -Milliseconds 200 }
@@ -362,6 +380,13 @@ try {
     $result['baglanti'] = $true
     Write-Host '--- Internet (bizim baglantidan) ---'
     $result['internet'] = Test-Internet
+    if (-not $result['internet'] -and $LoginPause) {
+        Write-Host ''
+        Write-Host '  Simdi bir tarayici acip herhangi bir http:// adresine gidin (ornegin neverssl.com).'
+        Write-Host '  Giris sayfasi cikarsa giris yapin. Bitince buraya donup Enter tusuna basin.'
+        [void](Read-Host '  Enter')
+        $result['internet'] = Test-Internet
+    }
 
     if (-not $ConnectOnly) {
         # Split: the access point is not on AirDrop's channel, so Bluetooth has to wake us.
