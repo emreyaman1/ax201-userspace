@@ -86,6 +86,7 @@ typedef struct {
     UCHAR pmk[WPA_PMK_BYTES];
     UCHAR own[6];
     int hint_channel;               /* where Windows was; 0 if unknown */
+    int extra_channels[8], extra_count; /* where it hears the network */
     int only_channel;               /* tests: join only there; 0: anywhere */
 } LINK_CONFIG;
 
@@ -102,7 +103,7 @@ typedef struct {
     int failures;                   /* attempts in a row that did not get online */
 
     /* scanning */
-    int channels[16], channel_count, scan_index;
+    int channels[32], channel_count, scan_index;
     BSS_INFO best, best_shared;
     int best_dbm, shared_dbm;
     BOOL have_best, have_shared;
@@ -268,13 +269,25 @@ static void LinkChannelList(LINK *l)
         l->config.hint_channel != LINK_AWDL_CHANNEL) {
         l->channels[l->channel_count++] = l->config.hint_channel;
     }
+    for (i = 0; i < l->config.extra_count && i < 8; i++) {
+        int channel = l->config.extra_channels[i];
+        BOOL listed = !((channel >= 1 && channel <= 13) ||
+                        (channel >= 36 && channel <= 165));
+
+        for (k = 0; k < l->channel_count; k++) {
+            listed = listed || l->channels[k] == channel;
+        }
+        if (!listed) {
+            l->channels[l->channel_count++] = channel;
+        }
+    }
     for (i = 0; i < 13; i++) {
         BOOL listed = FALSE;
 
         for (k = 0; k < l->channel_count; k++) {
             listed = listed || l->channels[k] == all[i];
         }
-        if (!listed && l->channel_count < 16) {
+        if (!listed && l->channel_count < 32) {
             l->channels[l->channel_count++] = all[i];
         }
     }

@@ -593,6 +593,7 @@ static LINK g_link;
 
 static int g_only_channel;
 static int g_hint = 11;
+static int g_extra;
 
 static void Start(const char *passphrase)
 {
@@ -612,6 +613,9 @@ static void Start(const char *passphrase)
     }
     memcpy(config.own, STATION, 6);
     config.hint_channel = g_hint;
+    if (g_extra != 0) {
+        config.extra_channels[config.extra_count++] = g_extra;
+    }
     config.only_channel = g_only_channel;
     LinkInit(&g_link, &radio, &host);
     LinkStart(&g_link, &config, w.now);
@@ -1018,7 +1022,19 @@ static void TestChoice(void)
     Run(5000);
     EXPECT(LinkOnline(&g_link) && g_link.bss.channel == 44 && !g_link.shared,
            "a 5 GHz network is joined where Windows is");
+
+    /* Windows did not say where it is, but where it hears the network. */
+    Fresh();
+    w.ap[0].present = TRUE;
+    w.ap[0].channel = 149;
+    g_hint = 0;
+    g_extra = 149;
+    Start(NULL);
+    Run(5000);
+    EXPECT(LinkOnline(&g_link) && g_link.bss.channel == 149,
+           "and where it hears the network, if it does not know");
     g_hint = 11;
+    g_extra = 0;
 }
 
 static void TestHtRefused(void)

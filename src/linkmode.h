@@ -241,6 +241,9 @@ static void LinkStartNow(void)
     config.secured = g_mode_link.network.secured;
     memcpy(config.pmk, g_mode_link.network.pmk, WPA_PMK_BYTES);
     config.hint_channel = g_mode_link.network.channel;
+    config.extra_count = g_mode_link.network.channel_count;
+    memcpy(config.extra_channels, g_mode_link.network.channels,
+           sizeof(config.extra_channels));
     config.only_channel = g_mode_link.only_channel;
     memcpy(config.own, g_own_address, 6);
     LinkStart(&g_ln.link, &config, GetTickCount64());

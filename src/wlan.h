@@ -18,7 +18,39 @@ typedef struct {
     int channel;                    /* 0 if Windows did not say */
     UCHAR mac[6];                   /* the address Windows has on this network */
     BOOL have_mac;
+    int channels[8], channel_count; /* every channel the network is heard on */
 } WLAN_NETWORK;
+
+/* The channels on which Windows hears this network (its access points). */
+static void WlanBssChannels(HANDLE client, const GUID *guid,
+                            const DOT11_SSID *ssid, WLAN_NETWORK *network)
+{
+    PWLAN_BSS_LIST list = NULL;
+    DWORD i;
+    int k;
+
+    network->channel_count = 0;
+    if (WlanGetNetworkBssList(client, guid, (PDOT11_SSID)ssid,
+                              dot11_BSS_type_any, FALSE, NULL, &list) !=
+            ERROR_SUCCESS || list == NULL) {
+        return;
+    }
+    for (i = 0; i < list->dwNumberOfItems && network->channel_count < 8; i++) {
+        ULONG khz = list->wlanBssEntries[i].ulChCenterFrequency;
+        int channel = khz >= 5000000 ? (int)((khz - 5000000) / 5000)
+                      : (khz >= 2412000 && khz <= 2472000)
+                            ? (int)((khz - 2407000) / 5000) : 0;
+        BOOL listed = channel == 0;
+
+        for (k = 0; k < network->channel_count; k++) {
+            listed = listed || network->channels[k] == channel;
+        }
+        if (!listed) {
+            network->channels[network->channel_count++] = channel;
+        }
+    }
+    WlanFreeMemory(list);
+}
 
 /* The hardware address of the adapter with this GUID (what Windows uses on the
  * network now: with random addresses on, the one it made for it). */
@@ -203,6 +235,7 @@ static int WlanCurrent(WLAN_NETWORK *network, const char **why)
         memcpy(network->ssid, ssid->ucSSID, ssid->uSSIDLength);
         network->ssid_length = ssid->uSSIDLength;
         network->channel = WlanChannel(client, &info->InterfaceGuid);
+        WlanBssChannels(client, &info->InterfaceGuid, ssid, network);
         network->have_mac = WlanAdapterAddress(&info->InterfaceGuid,
                                                network->mac);
         auth = now->wlanSecurityAttributes.dot11AuthAlgorithm;
