@@ -247,12 +247,14 @@ try {
             Write-Host '*****************************************************'
             $got = $false
             $limit = (Get-Date).AddSeconds(235)
+            # The receiver says when a transfer is complete. A file appearing in the
+            # folder is not enough: it appears while the upload is still running,
+            # and going home then cuts the transfer off (happened on 2026-12-11).
             while ((Get-Date) -lt $limit -and -not $p.HasExited) {
-                $now = @(Get-ChildItem $received -Recurse -File -ErrorAction SilentlyContinue).Count
-                if ($now -gt $before) { $got = $true; break }
+                if (Select-String -Path "$out\airdrop.txt", "$out\airdrop-err.txt" -Pattern 'upload \S+: stored|link stored as' -Quiet -ErrorAction SilentlyContinue) { $got = $true; break }
                 Start-Sleep -Milliseconds 500
             }
-            if ($got) { Start-Sleep -Seconds 4; Write-Host 'Fotograf geldi.' } else { Write-Host 'Fotograf gelmedi (sure doldu).' }
+            if ($got) { Start-Sleep -Seconds 3; Write-Host 'Fotograf geldi.' } else { Write-Host 'Fotograf gelmedi (sure doldu).' }
             Remove-Item $awayFile -ErrorAction SilentlyContinue
             Start-Sleep -Seconds 6
             Write-Host '--- Eve dondukten sonra: internet ---'
