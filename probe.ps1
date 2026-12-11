@@ -2,7 +2,7 @@
 # identification registers, then restore Intel's driver. Run build.ps1 first.
 # With -Boot (step 2) it loads Intel's firmware into the chip instead.
 # Messages are Turkish (ASCII, so Windows PowerShell 5.1 prints them right).
-param([switch]$Boot, [switch]$Serve, [switch]$Awdl, [switch]$AirDrop, [switch]$Send, [switch]$Station, [switch]$Hop, [switch]$Bridge, [switch]$Together)
+param([switch]$Boot, [switch]$Serve, [switch]$Awdl, [switch]$AirDrop, [switch]$Send, [switch]$Station, [switch]$Hop, [switch]$Bridge, [switch]$Together, [int]$OnChannel = 0)
 $ErrorActionPreference = 'Stop'
 # -Station (docs\wifi-client-plan.md, stage W2/W3): the card joins the open
 # network this PC is on as an ordinary Wi-Fi client, on its own, without Windows.
@@ -12,7 +12,7 @@ $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
     ).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $admin) {
     Start-Process powershell.exe -Verb RunAs -ArgumentList `
-        "-NoProfile -NoExit -ExecutionPolicy Bypass -File `"$PSCommandPath`" $(if ($Boot) { '-Boot' }) $(if ($Serve) { '-Serve' }) $(if ($Awdl) { '-Awdl' }) $(if ($AirDrop) { '-AirDrop' }) $(if ($Send) { '-Send' }) $(if ($Station) { '-Station' }) $(if ($Hop) { '-Hop' }) $(if ($Bridge) { '-Bridge' }) $(if ($Together) { '-Together' })"
+        "-NoProfile -NoExit -ExecutionPolicy Bypass -File `"$PSCommandPath`" $(if ($Boot) { '-Boot' }) $(if ($Serve) { '-Serve' }) $(if ($Awdl) { '-Awdl' }) $(if ($AirDrop) { '-AirDrop' }) $(if ($Send) { '-Send' }) $(if ($Station) { '-Station' }) $(if ($Hop) { '-Hop' }) $(if ($Bridge) { '-Bridge' }) $(if ($Together) { '-Together' }) $(if ($OnChannel -gt 0) { "-OnChannel $OnChannel" })"
     return
 }
 
@@ -59,6 +59,9 @@ if ($Boot) {
         if (-not $ssid -or $channel -le 0) { throw 'Bilgisayar su an bir Wi-Fi aginda degil (ag adi ya da kanal okunamadi).' }
         if ($ssid -cnotmatch '^[\x20-\x7e]+$') { throw 'Ag adi ASCII disi karakter iceriyor; bu deneme yalniz ASCII adlari destekler.' }
         if ($authentication -ne 'Open') { throw "Bu deneme yalniz ACIK (sifresiz) agi destekler; simdiki ag: $authentication" }
+        # -OnChannel: join the same network's access point on another channel
+        # (a mesh has several), whichever one Windows happens to be on now.
+        if ($OnChannel -gt 0) { $channel = $OnChannel }
     }
     if ($Send) {
         # Windows refuses to advertise while the Bluetooth radio is off; find

@@ -200,6 +200,12 @@ Bu, planın en riskli sorusunu yanıtlıyor: tek kartla hem normal Wi-Fi bağlan
 - Temizlik: sanal kart, Wintun sürücüsü ve geçici sertifika kaldırıldı, Wi-Fi geri geldi.
 Yani Windows, kartın üstünde bizim yazdığımız Wi-Fi istemcisiyle internete çıkabiliyor. Eksikler: WPA2/WPA3 (şifreli ağlar), DHCP kira yenileme, bağlantı koparsa yeniden bağlanma, IPv6, hız, güç tasarrufu.
 
+## Birleşik mod sonucu (2026-12-11): AirDrop + internet aynı kartta, ilk tam aktarım
+`probe.ps1 -Together`, açık 2,4 GHz ağ. Kart Windows'un sürücüsü olmadan ağa istasyon olarak katıldı (adresi AWDL programının seçtiği adres), Windows interneti Wintun üstünden kullandı, sonra "AirDrop kanalı"na geçip AirDrop alıcısı çalıştı.
+- **İkinci deneme:** iPhone bilgisayarı buldu, `/Ask` kabul edildi, 2.519.552 baytlık fotoğraf eksiksiz kaydedildi (yaklaşık 4 sn); önce ve sonra HTTPS 200, dönüşten sonra ping 3/3; temizlik tamam. **Bu denemede ağın erişim noktası zaten 6. kanaldaydı**, yani kart kanal değiştirmedi.
+- **İlk deneme (erişim noktası 11. kanalda):** kanal 6'ya geçiş, keşif, teklif ve yüklemenin başlaması çalıştı; betik klasörde yarım dosyayı görünce kartı 4 sn sonra eve döndürdüğü için aktarım yarıda kesildi (düzeltildi: alıcının `upload ...: stored` satırı bekleniyor). Eve dönüşte internet yine çalıştı.
+- Açık: kanal değiştirerek **tam** aktarım henüz kanıtlanmadı. Erişim noktası 6. kanaldayken internet duraklatmaya gerek yok (iyileştirme). awdld `SET_CHANNEL` istiyor (eşlerin dizisi ağırlıkla 44/149); desteklenirse hız artabilir. 5 GHz ağda bağlantı hâlâ kurulamıyor (erişim noktası ~2 sn sonra atıyor).
+
 ## Önerilen aşamalar (her biri bağımsız bir karar noktası)
 0. Hazırlık: bu PC'de Kernel DMA Protection / Secure Boot / "Lock pages in memory" durumu.
 1. Register proxy: AX201'in register'ını okumak (kimlik/hardware revision).

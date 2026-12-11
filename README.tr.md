@@ -35,7 +35,7 @@ zamanda bir Wi-Fi istemcisi yapmak (plan: [docs/wifi-client-plan.md](docs/wifi-c
 | W1-W3 | Kart, Windows'un sürücüsü olmadan **şifresiz** bir ağa katılıyor, DHCP'den adres alıyor, yönlendiriciye ping atıyor | Çalışıyor (tek deneme) |
 | W6a | Bağlıyken ağın kanalından AirDrop kanalına (6) gidip dönmek: iPhone'un AWDL çerçeveleri duyuluyor, bağlantı 25 sn yokluğu kaldırıyor | Çalışıyor (tek deneme) |
 | W4 | Windows interneti kartın kendi bağlantısından kullanıyor (Wintun sanal kartı): ping, DNS, HTTPS, 8 MB 6 sn | Çalışıyor (tek deneme) |
-| W6b | AirDrop ile bağlantı birlikte (ortak donanım adresi, kanal zamanlayıcı) | Başlanmadı |
+| W6b | AirDrop ile bağlantı birlikte (ortak donanım adresi, kanal zamanlayıcı) | Kart Wi-Fi istemcisiyken 2,5 MB fotoğraf alındı (tek deneme, ağ 6. kanalda); kanal değiştirmeli denemeyi betik yarıda kesti |
 | W5 | WPA2 ağları | Başlanmadı |
 | W7 | Hız, yeniden bağlanma, DHCP yenileme, açılışta bellek hizmeti, uygulamaya bağlama | Başlanmadı |
 

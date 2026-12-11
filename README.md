@@ -39,7 +39,7 @@ this driver a Wi-Fi client too (plan: [docs/wifi-client-plan.md](docs/wifi-clien
 | W1-W3 | The card joins an **open** network as an ordinary Wi-Fi client, gets an address (DHCP) and pings the router, without Windows' driver | Works (one run) |
 | W6a | While connected, leave the access point's channel for AWDL's (6) and come back: the iPhone's AWDL frames are heard, the connection survives 25 s away | Works (one run) |
 | W4 | Windows reaches the internet through the card's own connection (a Wintun adapter): ping, DNS, HTTPS, 8 MB in 6 s | Works (one run) |
-| W6b | AirDrop and the connection together (shared hardware address, channel scheduler) | Not started |
+| W6b | AirDrop and the connection together (shared hardware address, channel scheduler) | A 2.5 MB photo received while the card stayed a Wi-Fi client (one run, access point on channel 6); the run with a channel change was cut short by the test script |
 | W5 | WPA2 networks | Not started |
 | W7 | Speed (HT rates), reconnects, DHCP renewal, start-up memory service, app integration | Not started |
 
