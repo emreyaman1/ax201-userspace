@@ -791,6 +791,9 @@ static void ReadBuffer(const UCHAR *buffer, ULONG index)
         if (code == 0x1c && qid != 0 && qid == g_tx.queue &&
             length >= 8 + 42) {
             g_tx.completed++;
+            if (p[8 + 40] != 1 && p[8 + 40] != 2) {
+                g_tx.rejected++;
+            }
             if (idx == (g_tx.index & 0xff)) {
                 g_tx.status = p[8 + 40];
                 g_tx.answered = TRUE;

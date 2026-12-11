@@ -37,6 +37,7 @@ static struct {
     ULONG status, last_status;
     ULONG succeeded, failed, silent;
     ULONG sent, completed;
+    ULONG rejected;             /* any frame the firmware could not send */
 } g_tx;
 
 /* Where received frames go besides being counted; NULL for nowhere. */
@@ -45,6 +46,9 @@ static void (*g_frame_sink)(const UCHAR *frame, ULONG length, int dbm,
 /* The firmware's status word of the frame being given to the sink: checksum,
  * overrun and decryption (IWX_RX_MPDU_RES_STATUS_*). */
 static ULONG g_frame_status;
+/* Bytes of check sum (MIC and FCS) the card left at the end of that frame
+ * (mac_flags1, IWX_RX_MPDU_MFLG1_MIC_CRC_LEN). */
+static ULONG g_frame_trailer;
 
 /* Length of the 802.11 header of a data or management frame, or 0. */
 static ULONG FrameHeaderLength(const UCHAR *f, ULONG n)
@@ -244,6 +248,7 @@ static void HandleFrame(const UCHAR *p, ULONG size)
     }
     if (g_frame_sink != NULL) {
         g_frame_status = status;
+        g_frame_trailer = (ULONG)(p[2] & 0xf0) >> 3;
         g_frame_sink(frame, length, p[32] ? -(int)p[32] : -110,
                      (p[3] & 0x20) != 0);
     }

@@ -296,6 +296,13 @@ static void LinkFail(LINK *l, const char *why)
 {
     BOOL was_online = l->state == LINK_ONLINE;
 
+    /* A fresh connection that does not hold, or gets no address, with HT may
+     * be HT's fault: the next try goes without. */
+    if (l->assoc.ht &&
+        (l->state == LINK_ADDRESSING || l->state == LINK_ROUTING ||
+         (was_online && l->now - l->state_since < 60000))) {
+        l->ht_failed = TRUE;
+    }
     l->radio.leave(l->radio.context);
     l->away = FALSE;
     l->shared = FALSE;
@@ -542,6 +549,9 @@ static void LinkRoute(LINK *l)
 static void LinkAssociated(LINK *l)
 {
     if (!l->radio.associated(l->radio.context, &l->bss, &l->assoc)) {
+        if (l->assoc.ht) {
+            l->ht_failed = TRUE;
+        }
         LinkFail(l, "the card refused the association settings");
         return;
     }

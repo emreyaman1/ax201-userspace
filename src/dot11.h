@@ -344,6 +344,59 @@ typedef struct {
     ULONG payload_length;
 } D11_PAYLOAD;
 
+/* A frame as the card hands it over, made into the frame that was sent: the two
+ * padding bytes it may put after the header (`header` bytes, which includes the
+ * CCMP header of a frame it decrypted) are taken out, and so are the `trailer`
+ * bytes of check sum it left at the end of a management frame, which would
+ * otherwise be read as an element. The card says how many it left; in station
+ * mode it may have removed them all already. Returns the new length. */
+static ULONG D11TrimReceived(UCHAR *out, const UCHAR *frame, ULONG length,
+                             ULONG header, BOOL padded, ULONG trailer)
+{
+    ULONG n = length;
+
+    memcpy(out, frame, length);
+    if (padded && header != 0 && header + 2 <= length) {
+        memmove(out + header, out + header + 2, length - header - 2);
+        n -= 2;
+    }
+    /* Data frames carry their own lengths inside. */
+    if ((out[0] & 0x0c) == 0 && n >= D11_HEADER + trailer) {
+        n -= trailer;
+    }
+    return n;
+}
+
+/* Does the frame end with its own frame check sequence (CRC-32, least byte
+ * first)? Whether the card leaves it there depends on its mode. */
+static BOOL D11HasFcs(const UCHAR *frame, ULONG length)
+{
+    static ULONG table[256];
+    ULONG crc = 0xffffffff, stored, i;
+
+    if (length < 14) {
+        return FALSE;
+    }
+    if (table[1] == 0) {
+        for (i = 0; i < 256; i++) {
+            ULONG c = i;
+            int k;
+
+            for (k = 0; k < 8; k++) {
+                c = (c & 1) ? (c >> 1) ^ 0xedb88320u : c >> 1;
+            }
+            table[i] = c;
+        }
+    }
+    for (i = 0; i < length - 4; i++) {
+        crc = (crc >> 8) ^ table[(crc ^ frame[i]) & 0xff];
+    }
+    stored = (ULONG)frame[length - 4] | ((ULONG)frame[length - 3] << 8) |
+             ((ULONG)frame[length - 2] << 16) |
+             ((ULONG)frame[length - 1] << 24);
+    return stored == (crc ^ 0xffffffff);
+}
+
 /* ---- what the link (link.h) needs beyond the first experiments ---------- */
 
 /* "Is the network `ssid` here?": a probe request to everyone on this channel. */

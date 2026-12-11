@@ -32,6 +32,7 @@ static struct {
     int home_channel;
     LINK_FRAME queue[LINK_QUEUE];
     ULONG head, tail, overflow;
+    ULONG rx_told, tx_told;         /* diagnostic lines of this attempt */
     ULONG64 last_traffic;           /* GetTickCount64 */
 } g_ln;
 
@@ -49,7 +50,7 @@ static ULONG LinkChains(void)
 static void LinkSink(const UCHAR *frame, ULONG length, int dbm, BOOL padded)
 {
     LINK_FRAME *slot;
-    ULONG header, n = length;
+    ULONG header;
     BOOL decrypted;
 
     if (length < 10 || length > LINK_FRAME_BYTES) {
@@ -90,18 +91,21 @@ static void LinkSink(const UCHAR *frame, ULONG length, int dbm, BOOL padded)
     if (decrypted && header != 0) {
         header += 8;                /* the CCMP header comes before padding */
     }
-    memcpy(slot->frame, frame, length);
-    if (padded && header != 0 && header + 2 <= length) {
-        memmove(slot->frame + header, slot->frame + header + 2,
-                length - header - 2);
-        n -= 2;
+    slot->length = D11TrimReceived(slot->frame, frame, length, header, padded,
+                                   g_frame_trailer);
+    /* The first management frames of a joining attempt, for the log: no
+     * addresses, only what kind and how the card delivered it. */
+    if (g_ln.station && (frame[0] & 0x0c) == 0 && frame[0] != D11_BEACON &&
+        g_ln.rx_told < 16) {
+        ULONG whole = padded && header != 0 && header + 2 <= length
+                          ? length - 2
+                          : length;
+
+        g_ln.rx_told++;
+        printf("  alindi: yonetim alt turu %u, %lu bayt, kalinti %lu, FCS %s\n",
+               frame[0] >> 4, length, g_frame_trailer,
+               D11HasFcs(slot->frame, whole) ? "duruyor" : "yok");
     }
-    /* Management frames end with their 4-byte checksum, which would read as an
-     * element. Data frames carry their own lengths. */
-    if ((slot->frame[0] & 0x0c) == 0 && n >= D11_HEADER + 4) {
-        n -= 4;
-    }
-    slot->length = n;
     slot->dbm = dbm;
     slot->decrypted = decrypted;
     g_ln.tail = (g_ln.tail + 1) % LINK_QUEUE;
@@ -126,6 +130,13 @@ static void LinkStopCard(void)
     DWORD got = 0;
 
     g_frame_sink = NULL;
+    if (g_ln.station) {
+        printf("  istasyon ozeti: %lu cerceve duyuldu, bize %lu; gonderilen "
+               "%lu, kabul %lu, basarisiz %lu, cevapsiz %lu, reddedilen %lu; "
+               "sira tasmasi %lu\n", g_heard.frames, g_heard.to_us, g_tx.sent,
+               g_tx.succeeded, g_tx.failed, g_tx.silent, g_tx.rejected,
+               g_ln.overflow);
+    }
     /* Even when a start failed halfway: the card may still be writing. */
     if (g_device != INVALID_HANDLE_VALUE) {
         DeviceIoControl(g_device, IOCTL_AXPROBE_STOP, NULL, 0, &stopped,
@@ -177,7 +188,12 @@ static BOOL LinkRadioJoin(void *context, const BSS_INFO *bss, const UCHAR *own)
     }
     g_ln.station = TRUE;
     g_ln.home_channel = g_channel;
+    g_ln.rx_told = g_ln.tx_told = 0;
     g_frame_sink = LinkSink;
+    printf("Istasyon: kanal %d, tarama sinyali %d dBm\n", g_channel,
+           g_ln.link.have_shared && g_channel == LINK_AWDL_CHANNEL
+               ? g_ln.link.shared_dbm
+               : g_ln.link.best_dbm);
     return TRUE;
 }
 
@@ -257,11 +273,13 @@ static BOOL LinkRadioAssociated(void *context, const BSS_INFO *bss,
     if (!SendStationMac(g_ln.boot, CTXT_MODIFY, TRUE)) {
         return FALSE;
     }
-    g_st.use_tlc = FALSE;
-    if (assoc->ht && LinkStationHt(assoc)) {
-        g_st.use_tlc = LinkRatesHt(assoc);
-    }
-    if (!g_st.use_tlc) {
+    if (assoc->ht) {
+        /* Refused: the link starts over without HT. */
+        if (!LinkStationHt(assoc) || !LinkRatesHt(assoc)) {
+            return FALSE;
+        }
+        g_st.use_tlc = TRUE;
+    } else {
         g_st.use_tlc = SendRateConfig(g_ln.boot, g_ln.fw);
     }
     printf("Baglanti ayari: HT %s, hiz ayari %s\n", assoc->ht ? "var" : "yok",
@@ -308,7 +326,22 @@ static BOOL LinkRadioSend(void *context, const UCHAR *frame, ULONG length,
         rate = g_st.mgmt_rate;
     }
     g_ln.last_traffic = GetTickCount64();
-    return SendFrameKeyed(g_ln.boot, frame, length, rate, wait, protect);
+    {
+        ULONG silent = g_tx.silent;
+        BOOL ok = SendFrameKeyed(g_ln.boot, frame, length, rate, wait,
+                                 protect);
+
+        if (wait && g_ln.station && (frame[0] & 0x0c) == 0 &&
+            g_ln.tx_told < 16) {
+            g_ln.tx_told++;
+            printf("  gonderildi: yonetim alt turu %u, hiz 0x%04lx, %s "
+                   "0x%02lx\n", frame[0] >> 4, rate,
+                   !ok ? "SIRAYA ALINAMADI" :
+                   g_tx.silent != silent ? "rapor yok" : "durum",
+                   g_tx.last_status);
+        }
+        return ok;
+    }
 }
 
 static BOOL LinkSetFilter(ULONG filter)

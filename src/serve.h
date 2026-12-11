@@ -11,6 +11,7 @@
 #include <sddl.h>
 #include <mmsystem.h>
 #include "radio_link.h"
+#include "dot11.h"
 
 static HANDLE g_pipe = INVALID_HANDLE_VALUE;
 static BOOL g_client;
@@ -94,10 +95,6 @@ static void ForwardFrame(const UCHAR *frame, ULONG length, int dbm,
     out[3] = 0;
     out[4] = 0x22;                      /* present: flags, signal strength */
     out[5] = out[6] = out[7] = 0;
-    /* The card hands over every frame with its 4-byte checksum at the end
-     * (measured on AWDL frames: all 187 of them); the flag tells the client to
-     * remove it. */
-    out[8] = 0x10;
     out[9] = (UCHAR)(signed char)dbm;
     if (padded && header > 0 && length >= header + 2) {
         memcpy(out + 10, frame, header);
@@ -106,6 +103,10 @@ static void ForwardFrame(const UCHAR *frame, ULONG length, int dbm,
     } else {
         memcpy(out + 10, frame, length);
     }
+    /* A listening card hands over every frame with its 4-byte checksum at the
+     * end (measured on AWDL frames: all 187 of them), a station may not. The
+     * flag tells the client to remove it, so it is checked, not assumed. */
+    out[8] = D11HasFcs(out + 10, n) ? 0x10 : 0;
     SendToClient(RADIO_LINK_RX, out, 10 + n);
     g_forwarded++;
 }

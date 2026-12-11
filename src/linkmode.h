@@ -378,6 +378,9 @@ static void LinkTurn(void)
     if (LinkCardUp()) {
         if (!Pump(g_ln.boot)) {
             PrintState("calisirken", g_ln.boot);
+            if (g_ln.link.assoc.ht) {
+                g_ln.link.ht_failed = TRUE;
+            }
             if (g_ln.link.state != LINK_IDLE) {
                 LinkFail(&g_ln.link, "the card reported an error");
             }

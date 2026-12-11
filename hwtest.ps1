@@ -81,8 +81,8 @@ if (-not $ConnectOnly) {
     Write-Host " 4. AirDrop alicisini baslatir: ONAY SORMAZ, gelen dosyayi su klasore koyar,"
     Write-Host "    acmaz: $received . HAZIR yazinca iPhone'dan bir fotograf gonderin."
     if (-not $NoSplit) {
-        Write-Host " 5. Bluetooth acikse: kart $OtherChannel. kanaldaki erisim noktasina gecer ve bir"
-        Write-Host '    fotograf daha istenir (iPhone''da paylasim ekranini acmaniz yeterli uyaridir).'
+        Write-Host " 5. Sonra oburu: erisim noktasi AirDrop kanalinda degilse (ya da tersi) bir fotograf"
+        Write-Host '    daha istenir. Bluetooth acik olmali.'
     }
 }
 Write-Host ' Sonda her sey kaldirilir ve Wi-Fi karti Intel surucusune geri verilir.'
@@ -348,33 +348,46 @@ try {
     Write-Host '--- Baglanti ---'
     $began = Get-Date
     Send-Line $link 'connect'
-    $online = Wait-Line $link '^@state (online|failed driver|failed card)' 90
-    if ($online -notmatch '^@state online') { throw "Aga baglanilamadi: $online" }
+    # "failed" comes after three tries: no need to wait out the whole time.
+    $online = Wait-Line $link '^@state (online|failed)' 90
+    if ($online -notmatch '^@state online') {
+        $link.Lines | Where-Object { $_ -match '^(@state|Istasyon)|alindi:|gonderildi:|istasyon ozeti' } |
+            Select-Object -Last 20 | ForEach-Object { Write-Host "  $_" }
+        throw "Aga baglanilamadi: $online"
+    }
     Write-Host ('  {0}  ({1:N1} sn)' -f $online, ((Get-Date) - $began).TotalSeconds)
     $result['baglanti'] = $true
     Write-Host '--- Internet (bizim baglantidan) ---'
     $result['internet'] = Test-Internet
 
     if (-not $ConnectOnly) {
-        $result['airdrop'] = Test-AirDrop 'erisim noktasi onde' $link $null
-        $bluetooth = Get-Bluetooth
+        # Split: the access point is not on AirDrop's channel, so Bluetooth has to wake us.
+        $split = $online -match ' split '
+        if ($split) {
+            if ((Get-Bluetooth) -ne 'On') {
+                Write-Host '  UYARI: erisim noktasi baska kanalda ve Bluetooth kapali: iPhone gormeyebilir.'
+            }
+            $watcher = New-Child "$out\blewatch.exe" '' 'ble'
+        }
+        $result['airdrop'] = Test-AirDrop $(if ($split) { 'erisim noktasi baska kanalda' } else { 'ayni kanalda' }) $link $watcher
         if (-not $NoSplit) {
-            if ($bluetooth -ne 'On') {
-                Write-Host "--- Ayri kanal denemesi ATLANDI: Bluetooth $bluetooth ---"
+            $channel = if ($split) { 6 } else { $OtherChannel }
+            if (-not $split -and (Get-Bluetooth) -ne 'On') {
+                Write-Host "--- Ikinci deneme ATLANDI: Bluetooth $(Get-Bluetooth) ---"
             } else {
-                Write-Host "--- Ayri kanal denemesi: $OtherChannel. kanaldaki erisim noktasi ---"
+                Write-Host "--- Ikinci deneme: $channel. kanaldaki erisim noktasi ---"
                 Send-Line $link 'release'
                 [void](Wait-Line $link '^@state released' 20)
-                Send-Line $link "connect $OtherChannel"
-                $online = Wait-Line $link '^@state online' 60
-                if (-not $online) {
-                    Write-Host "  $OtherChannel. kanalda erisim noktasi bulunamadi ya da baglanilamadi."
+                Send-Line $link "connect $channel"
+                $online = Wait-Line $link '^@state (online|failed)' 60
+                if ($online -notmatch '^@state online') {
+                    Write-Host "  $channel. kanalda erisim noktasi bulunamadi ya da baglanilamadi."
                 } else {
                     Write-Host "  $online"
-                    $watcher = New-Child "$out\blewatch.exe" '' 'ble'
+                    if ($online -match ' split ' -and -not $watcher) { $watcher = New-Child "$out\blewatch.exe" '' 'ble' }
                     Write-Host "  internet: $(if (Test-Internet) { 'tamam' } else { 'SORUN' })"
-                    $result['airdrop-ayri-kanal'] = Test-AirDrop 'ayri kanal' $link $watcher
-                    Write-Host "  eve donus sonrasi ping: $(if (Test-Ping) { 'tamam' } else { 'BASARISIZ' })"
+                    $result['airdrop-2'] = Test-AirDrop "$channel. kanal" $link $watcher
+                    Write-Host "  sonrasinda ping: $(if (Test-Ping) { 'tamam' } else { 'BASARISIZ' })"
                 }
             }
         }

@@ -213,11 +213,65 @@ static void TestData(void)
     EXPECT(!D11ParseData(frame, 20, ap, &got), "a short frame is refused");
 }
 
+/* What the card hands over: padding after the header, and the check sum at the
+ * end only when its mode leaves it there. */
+static void TestTrim(void)
+{
+    UCHAR frame[64], card[80], out[80];
+    ULONG n, trimmed;
+
+    /* An authentication reply, as a listening card gives it (with 4 bytes of
+     * check sum) and as a station may (without). */
+    n = D11BuildAuth(frame, ap, self, 3);
+    D11Header(frame, D11_AUTH, 0, self, ap, ap, 3);
+    *(USHORT *)(frame + D11_HEADER + 2) = 2;
+    memcpy(card, frame, n);
+    memset(card + n, 0x5a, 4);
+    trimmed = D11TrimReceived(out, card, n + 4, D11_HEADER, FALSE, 4);
+    EXPECT(trimmed == n && D11ParseAuth(out, trimmed, ap, self) == 0,
+           "the reply with its check sum left on is read");
+    trimmed = D11TrimReceived(out, frame, n, D11_HEADER, FALSE, 0);
+    EXPECT(trimmed == n && D11ParseAuth(out, trimmed, ap, self) == 0,
+           "and the reply whose check sum the card removed is not cut short");
+
+    /* Padding between a QoS header and its body. */
+    {
+        static const UCHAR body[8] = { 0xaa, 0xaa, 3, 0, 0, 0, 0x08, 0x06 };
+
+        memset(card, 0, sizeof(card));
+        D11Header(card, D11_QOS_DATA, D11_FROM_DS, self, ap, other, 4);
+        memcpy(card + D11_HEADER + 4, body, sizeof(body));
+        trimmed = D11TrimReceived(out, card, D11_HEADER + 4 + 8,
+                                  D11_HEADER + 2, TRUE, 4);
+        EXPECT(trimmed == D11_HEADER + 2 + 8 &&
+               memcmp(out + D11_HEADER + 2, body, 8) == 0,
+               "padding is removed and a data frame is not cut");
+    }
+
+    /* The check sum itself: CRC-32 of 30 counting bytes, from Python's zlib. */
+    {
+        int i;
+
+        for (i = 0; i < 30; i++) {
+            card[i] = (UCHAR)i;
+        }
+        card[30] = 0x58;
+        card[31] = 0x5f;
+        card[32] = 0x66;
+        card[33] = 0xc5;
+        EXPECT(D11HasFcs(card, 34), "a frame ending in its check sum");
+        card[3] ^= 1;
+        EXPECT(!D11HasFcs(card, 34), "a frame that does not");
+        EXPECT(!D11HasFcs(card, 6), "too short to have one");
+    }
+}
+
 int main(void)
 {
     TestBeacon();
     TestAuthAssoc();
     TestData();
+    TestTrim();
     printf("%s: %d passed, %d failed\n", g_failed ? "FAILED" : "ALL PASSED", g_passed, g_failed);
     return g_failed ? 1 : 0;
 }
