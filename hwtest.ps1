@@ -110,8 +110,8 @@ if ($console::GetConsoleMode($handle, [ref]$mode)) {
     [void]$console::SetConsoleMode($handle, [uint32](($mode -band (-bnot 0x40)) -bor 0x80))
 }
 
-$flag = Join-Path $out 'hwtest-done.flag'
-Remove-Item $flag -ErrorAction SilentlyContinue
+# A flag of this run's own: an earlier run's watchdog must not see it missing.
+$flag = Join-Path $out ('hwtest-done-{0:yyyyMMdd-HHmmss}.flag' -f (Get-Date))
 Start-Process powershell.exe -WindowStyle Hidden -ArgumentList (
     "-NoProfile -ExecutionPolicy Bypass -File `"$PSScriptRoot\test\watchdog.ps1`" -Flag `"$flag`" " +
     "-Restore `"$PSScriptRoot\restore.ps1`" -Minutes 20")
