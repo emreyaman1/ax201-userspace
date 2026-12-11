@@ -45,7 +45,7 @@ AWDL.
 | W4 Windows uses it (done 2026-12-02: ping, DNS, HTTPS, 10 Mbit/s download through the Wintun adapter) | Windows browses the internet through the virtual adapter, card given back at exit |
 | W5 WPA2-PSK | the same on a WPA2 network |
 | W6a channel visit (done 2026-12-02) | leave the access point's channel for 6 and come back: the iPhone's AWDL frames are heard there, the router still answers after 25 s away |
-| W6 AWDL beside it (first full transfer 2026-12-11 with the access point on AWDL's channel 6; with a channel change the upload started and was cut by the test script) | an AirDrop transfer while the internet connection stays up |
+| W6 AWDL beside it (done 2026-12-11: full photo transfer with the access point on channel 11, the card visiting channel 6 and back) | an AirDrop transfer while the internet connection stays up |
 | W7 product | app integration, reconnect, battery, speed (rate control, aggregation), WPA3 |
 
 The test network used while building is open (no password) on 2.4 GHz channel

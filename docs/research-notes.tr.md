@@ -206,6 +206,10 @@ Yani Windows, kartın üstünde bizim yazdığımız Wi-Fi istemcisiyle internet
 - **İlk deneme (erişim noktası 11. kanalda):** kanal 6'ya geçiş, keşif, teklif ve yüklemenin başlaması çalıştı; betik klasörde yarım dosyayı görünce kartı 4 sn sonra eve döndürdüğü için aktarım yarıda kesildi (düzeltildi: alıcının `upload ...: stored` satırı bekleniyor). Eve dönüşte internet yine çalıştı.
 - Açık: kanal değiştirerek **tam** aktarım henüz kanıtlanmadı. Erişim noktası 6. kanaldayken internet duraklatmaya gerek yok (iyileştirme). awdld `SET_CHANNEL` istiyor (eşlerin dizisi ağırlıkla 44/149); desteklenirse hız artabilir. 5 GHz ağda bağlantı hâlâ kurulamıyor (erişim noktası ~2 sn sonra atıyor).
 
+## Kanal değiştirmeli tam aktarım (2026-12-11): BAŞARILI
+`probe.ps1 -Together -OnChannel 11`: kart 11. kanaldaki erişim noktasına katıldı, AirDrop için 6. kanala geçti, 1.777.751 baytlık fotoğraf eksiksiz kaydedildi (yaklaşık 3 sn), 11. kanala döndü; dönüşten sonra ping 3/3 ve HTTPS 200; temizlik tamam. Böylece tek Wi-Fi kartıyla, Windows'un sürücüsü olmadan, hem internet bağlantısı hem AirDrop çalışıyor; internet yalnızca aktarım sırasında (bu denemede yaklaşık 15 sn) duraklıyor.
+Eksik: bu koşuda aktarımdan **önceki** internet sınaması başarısız oldu ("General failure"; sanal kart hazır olur olmaz denendi, Windows henüz kullanmaya başlamamış olabilir, neden doğrulanmadı). Önceki iki koşuda da ilk iki ping böyleydi.
+
 ## Önerilen aşamalar (her biri bağımsız bir karar noktası)
 0. Hazırlık: bu PC'de Kernel DMA Protection / Secure Boot / "Lock pages in memory" durumu.
 1. Register proxy: AX201'in register'ını okumak (kimlik/hardware revision).
