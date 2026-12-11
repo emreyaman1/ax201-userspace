@@ -261,7 +261,10 @@ static void LinkChannelList(LINK *l)
         return;
     }
     l->channels[l->channel_count++] = LINK_AWDL_CHANNEL;
-    if (l->config.hint_channel >= 1 && l->config.hint_channel <= 13 &&
+    /* Where Windows is, also on 5 GHz (36 to 165): some networks have no
+     * 2.4 GHz side. */
+    if (((l->config.hint_channel >= 1 && l->config.hint_channel <= 13) ||
+         (l->config.hint_channel >= 36 && l->config.hint_channel <= 165)) &&
         l->config.hint_channel != LINK_AWDL_CHANNEL) {
         l->channels[l->channel_count++] = l->config.hint_channel;
     }
@@ -410,9 +413,10 @@ static void LinkNoteNetwork(LINK *l, const BSS_INFO *found, int dbm)
     if (bss.channel == 0) {
         bss.channel = l->channels[l->scan_index];
     }
-    if (bss.channel > 13 || (l->config.only_channel > 0 &&
-                             bss.channel != l->config.only_channel)) {
-        return;                     /* 5 GHz is not joined */
+    if (bss.channel > 165 || (bss.channel > 13 && bss.channel < 36) ||
+        (l->config.only_channel > 0 &&
+         bss.channel != l->config.only_channel)) {
+        return;
     }
     l->heard_networks++;
     if (!LinkCompatible(l, &bss)) {

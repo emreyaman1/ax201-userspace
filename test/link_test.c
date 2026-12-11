@@ -592,6 +592,7 @@ static void HostState(void *context, int state, const char *detail)
 static LINK g_link;
 
 static int g_only_channel;
+static int g_hint = 11;
 
 static void Start(const char *passphrase)
 {
@@ -610,7 +611,7 @@ static void Start(const char *passphrase)
         WpaPmk(passphrase, (const UCHAR *)"lab", 3, config.pmk);
     }
     memcpy(config.own, STATION, 6);
-    config.hint_channel = 11;
+    config.hint_channel = g_hint;
     config.only_channel = g_only_channel;
     LinkInit(&g_link, &radio, &host);
     LinkStart(&g_link, &config, w.now);
@@ -1007,6 +1008,17 @@ static void TestChoice(void)
     EXPECT(LinkOnline(&g_link) && g_link.bss.channel == 11 && !g_link.shared,
            "a test can insist on one channel");
     g_only_channel = 0;
+
+    /* A network with no 2.4 GHz side, where Windows is. */
+    Fresh();
+    w.ap[0].present = TRUE;
+    w.ap[0].channel = 44;
+    g_hint = 44;
+    Start(NULL);
+    Run(5000);
+    EXPECT(LinkOnline(&g_link) && g_link.bss.channel == 44 && !g_link.shared,
+           "a 5 GHz network is joined where Windows is");
+    g_hint = 11;
 }
 
 static void TestHtRefused(void)
