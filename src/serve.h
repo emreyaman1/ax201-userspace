@@ -31,6 +31,9 @@ static BOOL g_link_mode;
 /* In link mode, told the channel the client asks for: 0 when nobody will be on
  * AWDL's channel for a while. */
 static void (*g_on_channel)(int channel);
+/* Link mode: the station keeps the address it has (the card's own, for networks
+ * that know their devices) and does not take the AWDL program's. */
+static BOOL g_keep_address;
 static ULONG g_forwarded, g_filtered, g_sent_by_client, g_refused;
 
 static BOOL WINAPI OnBreak(DWORD type)
@@ -136,7 +139,9 @@ static void HandleClientMessage(const BOOT *boot, USHORT type,
     }
     case RADIO_LINK_SET_ADDRESS:
         if (length == 6 && g_link_mode) {
-            memcpy(g_own_address, payload, 6);  /* the link follows */
+            if (!g_keep_address) {
+                memcpy(g_own_address, payload, 6);  /* the link follows */
+            }
             g_address_known = TRUE;
         } else if (length == 6 && g_together) {
             /* The station is (or will be) on this address already. */

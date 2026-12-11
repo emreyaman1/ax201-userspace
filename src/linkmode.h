@@ -121,6 +121,9 @@ static void LinkHostState(void *context, int state, const char *detail)
                g_ln.link.config.secured ? "wpa2" : "open");
         break;
     case LINK_SAYS_OFFLINE:
+        if (strncmp(detail, "the access point let go", 23) == 0) {
+            printf("  neden kodu: %u\n", (unsigned)g_ln.link.last_reason);
+        }
         printf("@state offline %s\n", detail);
         break;
     case LINK_SAYS_FAILED:
@@ -220,6 +223,17 @@ static void LinkStartNow(void)
         LinkRandomAddress(g_own_address);
         printf("AWDL programi adres bildirmedi; gecici bir adres kullaniliyor.\n");
     }
+    if (GetEnvironmentVariableA("AXDROP_REAL_MAC", NULL, 0) > 0) {
+        UCHAR real[6];
+
+        if (ReadRealMac(real)) {
+            memcpy(g_own_address, real, 6);
+            g_keep_address = TRUE;
+            printf("Kartin kendi adresi kullaniliyor (deneme).\n");
+        } else {
+            printf("Kartin kendi adresi okunamadi.\n");
+        }
+    }
     memset(&config, 0, sizeof(config));
     memcpy(config.ssid, g_mode_link.network.ssid,
            g_mode_link.network.ssid_length);
@@ -316,7 +330,9 @@ static BOOL LinkOnAwdlChannel(void)
  * if not, a visit is spent at home (LinkPeek). */
 static void LinkClientChannel(int channel)
 {
-    if (g_mode_link.connected && g_ln.station) {
+    /* Hopping between bands has stopped the card's firmware: a visit from 5 GHz
+     * is spent away, with the internet paused. */
+    if (g_mode_link.connected && g_ln.station && g_ln.home_channel <= 14) {
         LinkPeek(&g_ln.link, channel == 0, GetTickCount64());
         g_away = LinkOnAwdlChannel();
     }
@@ -337,7 +353,8 @@ static void LinkServeAwdl(void)
     if (!g_client) {
         TryAccept();
     }
-    if (g_mode_link.connected && g_ln.link.started && g_address_known) {
+    if (g_mode_link.connected && g_ln.link.started && g_address_known &&
+        !g_keep_address) {
         LinkSetAddress(&g_ln.link, g_own_address, GetTickCount64());
     }
 }

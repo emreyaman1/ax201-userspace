@@ -7,7 +7,9 @@
 #   -ConnectOnly   connection and internet only (for a WPA2 network, say)
 #   -NoSplit       without the other-channel case
 #   -OtherChannel  the channel of that case (default 11)
-param([switch]$ConnectOnly, [switch]$NoSplit, [int]$OtherChannel = 11)
+#   -RealMac       join with the card's own hardware address (some networks
+#                  know only their devices)
+param([switch]$ConnectOnly, [switch]$NoSplit, [int]$OtherChannel = 11, [switch]$RealMac)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'    # a progress bar slows PS 5.1 downloads
 
@@ -15,7 +17,7 @@ $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
     ).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $admin) {
     Start-Process powershell.exe -Verb RunAs -ArgumentList `
-        "-NoProfile -NoExit -ExecutionPolicy Bypass -File `"$PSCommandPath`" $(if ($ConnectOnly) { '-ConnectOnly' }) $(if ($NoSplit) { '-NoSplit' }) -OtherChannel $OtherChannel"
+        "-NoProfile -NoExit -ExecutionPolicy Bypass -File `"$PSCommandPath`" $(if ($ConnectOnly) { '-ConnectOnly' }) $(if ($NoSplit) { '-NoSplit' }) $(if ($RealMac) { '-RealMac' }) -OtherChannel $OtherChannel"
     return
 }
 
@@ -316,6 +318,7 @@ $result = [ordered]@{ 'baglanti' = $false; 'internet' = $false }
 try {
     New-Item -ItemType Directory -Force $received | Out-Null
     Write-Host '--- Hazirlik ---'
+    if ($RealMac) { $env:AXDROP_REAL_MAC = '1' }
     $link = New-Child "$out\fwboot.exe" "`"$firmware`" --link `"$wintun`"" 'radio'
     if (-not (Wait-Line $link '^@memory ready' 90)) { throw 'Kart bellegi hazirlanamadi (bilgisayari yeniden baslatip deneyin).' }
     Send-Line $link 'network'
@@ -351,7 +354,7 @@ try {
     # "failed" comes after three tries: no need to wait out the whole time.
     $online = Wait-Line $link '^@state (online|failed)' 90
     if ($online -notmatch '^@state online') {
-        $link.Lines | Where-Object { $_ -match '^(@state|Istasyon)|alindi:|gonderildi:|istasyon ozeti' } |
+        $link.Lines | Where-Object { $_ -match '^(@state|Istasyon)|alindi:|gonderildi:|istasyon ozeti|neden kodu' } |
             Select-Object -Last 20 | ForEach-Object { Write-Host "  $_" }
         throw "Aga baglanilamadi: $online"
     }
