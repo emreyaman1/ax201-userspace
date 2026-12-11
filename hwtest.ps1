@@ -115,7 +115,10 @@ if ($console::GetConsoleMode($handle, [ref]$mode)) {
 }
 
 # A flag of this run's own: an earlier run's watchdog must not see it missing.
-$flag = Join-Path $out ('hwtest-done-{0:yyyyMMdd-HHmmss}.flag' -f (Get-Date))
+# (outside the build folder, which build.ps1 wipes)
+$flagDir = Join-Path $env:USERPROFILE 'axprobe-flags'
+New-Item -ItemType Directory -Force $flagDir | Out-Null
+$flag = Join-Path $flagDir ('hwtest-done-{0:yyyyMMdd-HHmmss}.flag' -f (Get-Date))
 Start-Process powershell.exe -WindowStyle Hidden -ArgumentList (
     "-NoProfile -ExecutionPolicy Bypass -File `"$PSScriptRoot\test\watchdog.ps1`" -Flag `"$flag`" " +
     "-Restore `"$PSScriptRoot\restore.ps1`" -Minutes 20")
