@@ -1024,6 +1024,33 @@ static BOOL TalkToFirmware(const BOOT *boot)
 #include "listen.h"
 #include "transmit.h"
 
+/* The firmware's own account of a crash: the error log it keeps in the chip's
+ * memory (the words, as in OpenBSD's iwx_nic_error). */
+static const FW_IMAGE *g_dump_fw;
+
+static void DumpErrorTable(const char *name, ULONG address, int words)
+{
+    ULONG value[40];
+    int i;
+
+    if (address == 0 || words > 40 || !NicLock()) {
+        return;
+    }
+    Wr(0x40c, address);                 /* HBUS_TARG_MEM_RADDR */
+    for (i = 0; i < words; i++) {
+        value[i] = Rd(0x41c);           /* HBUS_TARG_MEM_RDAT */
+    }
+    NicUnlock();
+    if (value[0] == 0) {
+        return;                         /* nothing logged */
+    }
+    printf("  %s hata kaydi:", name);
+    for (i = 0; i < words; i++) {
+        printf("%s%08lx", i % 8 == 0 ? "\n    " : " ", value[i]);
+    }
+    printf("\n");
+}
+
 static void PrintState(const char *when, const BOOT *boot)
 {
     printf("--- kart durumu (%s) ---\n", when);
@@ -1036,6 +1063,10 @@ static void PrintState(const char *when, const BOOT *boot)
         printf("  CPU_INIT_RUN = 0x%08lx\n", PrphRead(PRPH_UREG_CPU_INIT_RUN));
         printf("  LOAD_STATUS  = 0x%08lx\n", PrphRead(PRPH_UREG_UCODE_LOAD));
         NicUnlock();
+    }
+    if (g_dump_fw != NULL) {
+        DumpErrorTable("LMAC", g_dump_fw->lmac_error_table, 32);
+        DumpErrorTable("UMAC", g_dump_fw->umac_error_table, 16);
     }
 }
 
@@ -1135,6 +1166,7 @@ int main(int argc, char **argv)
     memory_only = argc > 2 && strcmp(argv[2], "--memory") == 0;
 
     error = FwLoad(argv[1], &fw);
+    g_dump_fw = &fw;
     if (error != NULL) {
         printf("Firmware okunamadi: %s\n", error);
         return Fail("");

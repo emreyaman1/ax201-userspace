@@ -12,6 +12,9 @@
 #define FW_TLV_API_FLAGS     29
 #define FW_TLV_CAPABILITIES  30
 #define FW_TLV_CMD_VERSIONS  48
+#define FW_TLV_UMAC_DEBUG    54
+#define FW_TLV_LMAC_DEBUG    55
+#define FW_ADDR_CACHE_BITS   0xc0000000u
 #define FW_FLAG_WORDS        8
 #define FW_SEPARATOR_CPU     0xFFFFCCCCu  /* between LMAC and UMAC */
 #define FW_SEPARATOR_PAGING  0xAAAABBBBu  /* before the paging sections */
@@ -32,6 +35,7 @@ typedef struct {
     ULONG api[FW_FLAG_WORDS], capability[FW_FLAG_WORDS];
     const UCHAR *versions;   /* entries: command, group, two version bytes */
     int version_count;
+    ULONG lmac_error_table, umac_error_table;   /* where the chip logs a crash */
     /* The sections come in this order, with a separator between groups. */
     int lmac_count, umac_count, paging_count;
 } FW_IMAGE;
@@ -155,6 +159,10 @@ static const char *FwLoad(const char *path, FW_IMAGE *fw)
 
                 flags[word] |= FwLe32(fw->raw + at + 4);
             }
+        } else if (type == FW_TLV_LMAC_DEBUG && length >= 4) {
+            fw->lmac_error_table = FwLe32(fw->raw + at) & ~FW_ADDR_CACHE_BITS;
+        } else if (type == FW_TLV_UMAC_DEBUG && length >= 4) {
+            fw->umac_error_table = FwLe32(fw->raw + at) & ~FW_ADDR_CACHE_BITS;
         } else if (type == FW_TLV_CMD_VERSIONS) {
             fw->versions = fw->raw + at;
             fw->version_count = (int)(length / 4);
