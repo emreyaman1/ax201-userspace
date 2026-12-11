@@ -1,6 +1,7 @@
 # Builds winawdl's AWDL daemon (awdld) in %USERPROFILE%\awdl-build. It is GPL
 # code and is not part of this repository: this script only fetches it, at a
-# fixed revision, and compiles it into a program that runs next to ours.
+# fixed revision, applies our one change (patches\), and compiles it into a
+# program that runs next to ours.
 #
 # Downloads (about 265 MB, mostly the compiler), each checked against a hash:
 #   - winawdl and OWL source, from GitHub (git, fixed revision)
@@ -33,6 +34,10 @@ if (-not (Test-Path $repo)) { git clone -q https://github.com/raph559/winawdl.gi
 git -C $repo checkout -q $revision
 git -C $repo submodule update --init -q upstream/owl
 git -C "$repo\upstream\owl" submodule update --init -q radiotap
+# Our change to OWL's daemon (sharing the radio with a station), on a clean copy.
+git -C "$repo\upstream\owl" checkout -q -- daemon/core.c
+git -C "$repo\upstream\owl" apply "$PSScriptRoot\patches\awdld-share-radio.patch"
+if ($LASTEXITCODE -ne 0) { throw 'patches\awdld-share-radio.patch did not apply' }
 
 # Compiler
 Get-Checked $mingwUrl "$root\mingw-dl\winlibs.zip" $mingwHash

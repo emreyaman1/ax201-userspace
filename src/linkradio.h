@@ -57,7 +57,7 @@ static void LinkSink(const UCHAR *frame, ULONG length, int dbm, BOOL padded)
         return;
     }
     /* AWDL's program wants every frame while we hear AWDL's channel. */
-    if (g_ln.station && (g_ln.link.away || g_ln.link.shared)) {
+    if (g_ln.station && (LinkElsewhere(&g_ln.link) || g_ln.link.shared)) {
         ForwardFrame(frame, length, dbm, padded);
         if ((frame[0] & 0x0c) == 0x08 && length >= D11_HEADER &&
             memcmp(frame + 4, g_own_address, 6) == 0 &&

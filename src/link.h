@@ -113,7 +113,12 @@ typedef struct {
     D11_ASSOC assoc;
     BOOL offered_ht, ht_failed;
     BOOL shared, away, keys;
+    /* Away on a visit, but spending a while at home: nobody is on AWDL's
+     * channel just now. */
+    BOOL peeking;
     ULONG64 away_since, away_until, awdl_at;
+    ULONG peeks;                    /* returns home during this visit */
+    ULONG64 peek_at, peek_ms;       /* time spent at home during it */
     USHORT sequence;
     WPA_SUPPLICANT wpa;
     BOOL plain;                     /* the frame being read was not encrypted */
@@ -174,6 +179,12 @@ static void LinkSendFrame(LINK *l, const UCHAR *frame, ULONG length, int kind,
                           BOOL protect)
 {
     l->radio.send(l->radio.context, frame, length, kind, protect);
+}
+
+/* Whether the radio is on AWDL's channel instead of the access point's. */
+static BOOL LinkElsewhere(const LINK *l)
+{
+    return l->away && !l->peeking;
 }
 
 static void LinkNull(LINK *l, BOOL asleep)
@@ -342,8 +353,10 @@ static void LinkStop(LINK *l, ULONG64 now)
         ULONG n;
 
         if (l->away) {
-            l->radio.home(l->radio.context);
-            l->away = FALSE;
+            if (!l->peeking) {
+                l->radio.home(l->radio.context);
+            }
+            l->away = l->peeking = FALSE;
         }
         n = D11BuildDeauth(frame, l->bss.bssid, l->config.own, l->sequence++,
                            3);
@@ -657,7 +670,7 @@ static void LinkArpReceived(LINK *l, const D11_PAYLOAD *p)
             LinkGoOnline(l);
         }
     }
-    if (arp.operation == 1 && l->state == LINK_ONLINE && !l->away &&
+    if (arp.operation == 1 && l->state == LINK_ONLINE && !LinkElsewhere(l) &&
         memcmp(arp.target_ip, l->lease.your_ip, 4) == 0) {
         LinkSendArp(l, 2, arp.sender_mac, arp.sender_mac, arp.sender_ip);
     }
@@ -837,7 +850,7 @@ static void LinkReceive(LINK *l, const UCHAR *f, ULONG length, int dbm,
     if (length < D11_HEADER || memcmp(f + 10, l->bss.bssid, 6) != 0) {
         return;
     }
-    if (!l->away) {
+    if (!LinkElsewhere(l)) {
         l->heard_at = now;
     }
     if (f[0] == D11_DEAUTH || f[0] == D11_DISASSOC) {
@@ -895,7 +908,7 @@ static void LinkReceive(LINK *l, const UCHAR *f, ULONG length, int dbm,
         UCHAR reply[64];
         ULONG n = 0;
 
-        if (l->state >= LINK_KEYING && !l->away &&
+        if (l->state >= LINK_KEYING && !LinkElsewhere(l) &&
             D11BuildAddbaDecline(reply, &n, f, length, l->bss.bssid,
                                  l->config.own, l->sequence)) {
             l->sequence++;
@@ -932,7 +945,7 @@ static void LinkSendIp(LINK *l, const UCHAR *packet, ULONG size, ULONG64 now)
     ULONG i;
 
     l->now = now;
-    if (!LinkOnline(l) || l->away || size < 20 || (packet[0] >> 4) != 4 ||
+    if (!LinkOnline(l) || LinkElsewhere(l) || size < 20 || (packet[0] >> 4) != 4 ||
         size > 1500) {
         l->dropped++;
         return;
@@ -990,9 +1003,12 @@ static void LinkWake(LINK *l, ULONG seconds, ULONG64 now)
         return;
     }
     l->away = TRUE;
+    l->peeking = FALSE;
     l->away_since = now;
     l->away_until = until;
     l->awdl_at = 0;
+    l->peeks = 0;
+    l->peek_ms = 0;
     l->visits++;
 }
 
@@ -1002,14 +1018,51 @@ static void LinkAwdlSeen(LINK *l, ULONG64 now)
     l->awdl_at = now;
 }
 
-static void LinkComeHome(LINK *l)
+/* During a visit, nobody may be on AWDL's channel for a while (the iPhone is
+ * there only part of the time; the AWDL program says when). Spending that time
+ * at home keeps the internet going while a file comes in. */
+static void LinkPeek(LINK *l, BOOL home, ULONG64 now)
 {
-    l->away = FALSE;
-    if (!l->radio.home(l->radio.context)) {
-        LinkFail(l, "the card did not come back");
+    l->now = now;
+    if (!l->away || l->peeking == home) {
         return;
     }
-    LinkNull(l, FALSE);
+    if (home) {
+        if (!l->radio.home(l->radio.context)) {
+            LinkFail(l, "the card did not come back");
+            return;
+        }
+        l->peeking = TRUE;
+        l->peeks++;
+        l->peek_at = now;
+        l->heard_at = now;
+        LinkNull(l, FALSE);         /* the access point sends what it kept */
+    } else {
+        LinkNull(l, TRUE);
+        if (!l->radio.away(l->radio.context, LINK_AWDL_CHANNEL)) {
+            LinkNull(l, FALSE);     /* stay at home until the next time */
+            return;
+        }
+        l->peeking = FALSE;
+        l->peek_ms += now - l->peek_at;
+    }
+}
+
+static void LinkComeHome(LINK *l)
+{
+    BOOL there = LinkElsewhere(l);
+
+    if (l->peeking) {
+        l->peek_ms += l->now - l->peek_at;
+    }
+    l->away = l->peeking = FALSE;
+    if (there) {
+        if (!l->radio.home(l->radio.context)) {
+            LinkFail(l, "the card did not come back");
+            return;
+        }
+        LinkNull(l, FALSE);
+    }
     l->heard_at = l->now;
     l->keepalive_at = l->now;
 }
@@ -1057,8 +1110,11 @@ static void LinkTickOnline(LINK *l)
             (l->now > l->away_until &&
              (l->awdl_at == 0 || l->now - l->awdl_at > LINK_AWAY_QUIET_MS))) {
             LinkComeHome(l);
+            return;
         }
-        return;
+        if (!l->peeking) {
+            return;
+        }
     }
     if (l->now - l->heard_at > LINK_SILENCE_MS) {
         LinkFail(l, "the access point stopped answering");

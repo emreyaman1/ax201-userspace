@@ -18,3 +18,4 @@ x64/
 build/
 bin/
 obj/
+__pycache__/

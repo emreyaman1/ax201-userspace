@@ -28,6 +28,9 @@ static BOOL g_exit_on_leave;  /* service mode: end when the client has gone */
 /* The long-running link (linkmode.h): the client is told AWDL's channel and may
  * change its address at any time. */
 static BOOL g_link_mode;
+/* In link mode, told the channel the client asks for: 0 when nobody will be on
+ * AWDL's channel for a while. */
+static void (*g_on_channel)(int channel);
 static ULONG g_forwarded, g_filtered, g_sent_by_client, g_refused;
 
 static BOOL WINAPI OnBreak(DWORD type)
@@ -159,7 +162,11 @@ static void HandleClientMessage(const BOOT *boot, USHORT type,
     case RADIO_LINK_SET_CHANNEL: {
         static BOOL told;
 
-        if (!told) {                    /* asked many times a second */
+        if (g_link_mode) {
+            if (g_on_channel && length >= 1) {
+                g_on_channel(payload[0]);
+            }
+        } else if (!told) {             /* asked many times a second */
             told = TRUE;
             printf("Istemci kanal degistirmek istedi; bu surum desteklemiyor.\n");
         }

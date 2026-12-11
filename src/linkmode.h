@@ -304,13 +304,29 @@ static void LinkReadCommands(void)
 
 /* ---- the loop ------------------------------------------------------------ */
 
+/* Whether the card is on AWDL's channel as a station. */
+static BOOL LinkOnAwdlChannel(void)
+{
+    return g_mode_link.connected && g_ln.station &&
+           (LinkElsewhere(&g_ln.link) ||
+            (g_ln.link.shared && g_ln.link.state >= LINK_ASSOCIATING));
+}
+
+/* The AWDL program says whether anyone will be on its channel for a while:
+ * if not, a visit is spent at home (LinkPeek). */
+static void LinkClientChannel(int channel)
+{
+    if (g_mode_link.connected && g_ln.station) {
+        LinkPeek(&g_ln.link, channel == 0, GetTickCount64());
+        g_away = LinkOnAwdlChannel();
+    }
+}
+
 /* The pipe to the AWDL program; frames it sends go out only while we are on
  * its channel as a station. */
 static void LinkServeAwdl(void)
 {
-    g_away = g_mode_link.connected && g_ln.station &&
-             (g_ln.link.away ||
-              (g_ln.link.shared && g_ln.link.state >= LINK_ASSOCIATING));
+    g_away = LinkOnAwdlChannel();
     if (g_client) {
         ServiceClient(g_ln.boot);
     }
@@ -334,6 +350,10 @@ static void LinkWindowsPackets(void)
     int count = 0;
 
     if (g_bridge.session == NULL) {
+        return;
+    }
+    /* On AWDL's channel they wait in the adapter and go once we are home. */
+    if (LinkElsewhere(&g_ln.link)) {
         return;
     }
     /* A bounded batch, so that receiving is not starved. */
@@ -394,6 +414,10 @@ static void LinkTurn(void)
     LinkDrain();
     if (g_ln.link.away != g_mode_link.was_away) {
         g_mode_link.was_away = g_ln.link.away;
+        if (!g_ln.link.away && g_ln.link.peeks > 0) {
+            printf("  ziyaret sirasinda %lu kez eve ugradi, evde %llu ms\n",
+                   g_ln.link.peeks, g_ln.link.peek_ms);
+        }
         printf("@visit %s\n", g_ln.link.away ? "away" : "home");
     }
 }
@@ -425,6 +449,7 @@ static int LinkMode(const FW_IMAGE *fw, BOOT *boot, const char *wintun)
     g_ln.boot = boot;
     LinkInit(&g_ln.link, g_dry ? &g_stub_radio : &g_link_radio, &g_link_host);
     g_link_mode = g_together = TRUE;
+    g_on_channel = LinkClientChannel;
     g_channel = LINK_AWDL_CHANNEL;
     SetConsoleCtrlHandler(OnBreak, TRUE);
     LinkNoThrottle();

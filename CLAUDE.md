@@ -7,6 +7,28 @@ programımızla sürüp iPhone ile AirDrop yapmak; hedef: Wi-Fi kopmadan. Ayrın
 
 ## Durum (2026-12-11)
 
+### Devam notu (11 Aralık akşamı, kullanım limiti bitince)
+
+Her zaman açık bağlantı yazıldı (`docs/always-on-plan.md`: `src/link.h`,
+`src/linkmode.h`, uygulama + hizmet, WPA2; kurulum betiği henüz çalıştırılmadı).
+Gerçek kartta `hwtest.ps1` (açık ağ, 11. kanal; WPA2 kartta henüz denenmedi): bağlanma, internet
+(8,1 Mbit/s), AirDrop (1,4 MB, 2,6 sn) ve Wi-Fi'ın geri gelmesi **başarılı**.
+Aşağıdaki eski maddeler bu çalışmadan öncesine ait; sonda güncellenecek.
+
+Sorun: AirDrop ziyareti boyunca (~36 sn) internet tamamen duruyordu. Düzeltme
+yazıldı, testler ve derleme geçti, **gerçek kartta denenmedi**: awdld, iPhone'un
+6. kanalda olmadığı anlarda "kanal 0" gönderiyor
+(`patches/awdld-share-radio.patch`; `build-awdld.ps1` uyguluyor, awdld derlendi)
+ve kart o sürede eve dönüyor (`LinkPeek`).
+
+Sırada:
+1. `test/link_test.c`: ziyaret sırasında eve uğrama testi.
+2. `LinkService`: BLE uyandırması yalnız yakın telefonlar için (ör. -80 dBm).
+3. `hwtest.ps1`: ilk AirDrop'tan sonra da ping; kullanıcı onayıyla yeni deneme
+   (aktarım sırasında ping kaybı azaldı mı).
+4. Başarılıysa kurulum ve uçtan uca kontrol, README ve araştırma notları.
+   6. kanaldaki erişim noktası durumu yeni kodla henüz denenmedi.
+
 Gerçek donanımda çalıştı (her biri en az bir kez):
 
 * AirDrop alma ve gönderme (betikle; bu kipte Wi-Fi kapalı).
