@@ -89,6 +89,14 @@ Write-Host ' Sonda her sey kaldirilir ve Wi-Fi karti Intel surucusune geri veril
 Write-Host ' Bu sirada internet sizin kodumuzdan gecer; bir sorun olursa en gec 20 dakikada'
 Write-Host ' kendiliginden geri verilir. Pencereyi KAPATMAYIN. Acik islerinizi kaydedin.'
 Write-Host " Bluetooth su an: $(Get-Bluetooth)"
+# A cable or a VPN would carry the internet tests instead of the card.
+$wifi = Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.PnPDeviceID -like "$hardware*" }
+$others = @(Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue |
+    Where-Object { -not $wifi -or $_.InterfaceIndex -ne $wifi.ifIndex })
+if ($others.Count -gt 0) {
+    Write-Host " UYARI: Wi-Fi disinda bir internet yolu var ($(($others.InterfaceAlias | Sort-Object -Unique) -join ', ')):"
+    Write-Host '        ag kablosunu cikarip VPN''i kapatin, yoksa olcumler yaniltici olur.'
+}
 if ((Read-Host 'Devam edilsin mi? (E/H)') -notin 'E', 'e') { return }
 
 # A click in the window must not freeze the test (QuickEdit).
