@@ -220,9 +220,10 @@ if ($needsRight) {
 '    still has the card then'
 '  add AXDrop to the Start Menu and to the list of installed apps'
 ''
-'After this, AirDrop is on whenever you are signed in: AXDrop joins your Wi-Fi network'
-'itself (open or WPA2, on 2.4 GHz) so that the internet stays while AirDrop works, and'
-'gives Wi-Fi back to Windows whenever it cannot. The switch in AXDrop turns it off.'
+'After this, AirDrop is ready whenever you are signed in. Windows keeps the Wi-Fi card and'
+'your network, of any kind. When an iPhone near this PC opens AirDrop, AXDrop borrows the'
+'card for that transfer and gives it back: the internet pauses for that time (about a'
+'minute in the first tries). The switch in AXDrop turns it off.'
 ''
 "The Wi-Fi card now: $(Get-CardDriver)"
 ''
@@ -282,6 +283,13 @@ Step "put Intel's firmware in place and check it (SHA256 $($FirmwareHash.Substri
 'Driver'
 $driver = Join-Path $Target 'driver'
 $signed = 'axprobe.cat', 'axprobe.dll' | ForEach-Object { Join-Path $driver $_ }
+Step 'remove the driver package of an earlier install' {
+  # The card is back with its own driver by now; a package left here would be used again.
+  $store = [xml](pnputil /enum-drivers /format xml | Out-String)
+  foreach ($package in ($store.PnpUtil.Driver | Where-Object { $_.OriginalName -eq 'axprobe.inf' })) {
+    pnputil /delete-driver $package.DriverName /uninstall /force | Out-Null
+  }
+}
 Step 'forget the certificate of an earlier install' {
   foreach ($store in $TrustStores) {
     Get-ChildItem "Cert:\LocalMachine\$store" | Where-Object { $_.Subject -eq $CertSubject } | Remove-Item
