@@ -157,6 +157,10 @@ hemen günlük kullanım sağlar) ya da önce WPA2 (ev ağlarının çoğu için
 * Claude uygulamasının içinden `%LOCALAPPDATA%\axdrop` okunursa 2 Aralık'tan
   kalma özel bir kopya görünür (ayar, `engine.log`); gerçeği Terminal sekmesinden
   okunur.
+* Kurulum Claude uygulamasının içinden başlatılınca açılış ayarı
+  (`HKCU\...\Run`, `AXDrop`) gerçek kayda değil özel kopyaya gider: açılışta
+  program başlamazdı. 14 Aralık'ta Terminal sekmesinden yazıldı; yeniden
+  kurulumdan sonra oradan doğrula.
 * `python` PATH'te olmayabilir:
   `%LOCALAPPDATA%\Programs\Python\Python313\python.exe`. `python -I` komşu
   modülleri bulamaz.
