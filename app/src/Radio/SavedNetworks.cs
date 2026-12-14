@@ -16,11 +16,25 @@ public static class SavedNetworks
     /// <summary>Whether `to` lists more than a network joined by hand.</summary>
     public static bool HasOwn(RegistryKey records, string to) => Listed(records, to).Length > 1;
 
+    /// <summary>The names of the networks `adapter` lists.</summary>
+    public static HashSet<string> ListedNames(RegistryKey records, string files, string adapter) =>
+        Listed(records, adapter).Select(id => Name(files, adapter, id)).OfType<string>().ToHashSet(StringComparer.Ordinal);
+
+    /// <summary>The names of the networks in `adapter`'s folder, listed or not.</summary>
+    public static IReadOnlyList<string> FileNames(string files, string adapter)
+    {
+        var folder = Path.Combine(files, adapter);
+        return Directory.Exists(folder)
+            ? [.. Directory.GetFiles(folder, "*.xml")
+                .Select(file => Name(files, adapter, Path.GetFileNameWithoutExtension(file))).OfType<string>()]
+            : [];
+    }
+
     /// <summary>The networks of `from` that `to` does not list, neither by file nor by name.</summary>
     public static IReadOnlyList<string> Missing(RegistryKey records, string files, string from, string to)
     {
         var have = Listed(records, to);
-        var names = have.Select(id => Name(files, to, id)).Where(name => name is not null).ToHashSet(StringComparer.Ordinal);
+        var names = ListedNames(records, files, to);
         return
         [
             .. Listed(records, from).Where(id =>

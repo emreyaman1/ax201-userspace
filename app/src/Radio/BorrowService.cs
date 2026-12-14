@@ -19,7 +19,7 @@ public interface IBorrowPrograms
 public sealed partial class BorrowService
 {
     public static readonly TimeSpan MemoryWait = TimeSpan.FromSeconds(90), ReadyWait = TimeSpan.FromSeconds(60),
-        AfterDone = TimeSpan.FromSeconds(2), PhoneGone = TimeSpan.FromSeconds(20),
+        AfterDone = TimeSpan.FromMilliseconds(700), PhoneGone = TimeSpan.FromSeconds(20),
         NothingHappens = TimeSpan.FromSeconds(90), Longest = TimeSpan.FromMinutes(10),
         AppSilence = TimeSpan.FromSeconds(20), Cooldown = TimeSpan.FromMinutes(2),
         ShortRetry = TimeSpan.FromMinutes(1), Quiet = TimeSpan.FromSeconds(5);
@@ -41,6 +41,7 @@ public sealed partial class BorrowService
     private readonly Func<LinkWanted> _wanted;
     private readonly Action<LinkStatus> _report;
     private readonly Action<string> _log;
+    private readonly Action _tidy;
 
     private ILineProgram? _radio, _awdl, _watcher;
     private IDisposable? _moving;
@@ -55,11 +56,13 @@ public sealed partial class BorrowService
     private bool? _bluetooth;
 
     public BorrowService(IBorrowPrograms programs, ICard card, string inf, Func<LinkWanted> wanted,
-                         Action<LinkStatus> report, Action<string>? log = null, Func<DateTime>? now = null)
+                         Action<LinkStatus> report, Action<string>? log = null, Func<DateTime>? now = null,
+                         Action? tidy = null)
     {
         (_programs, _card, _inf, _wanted, _report) = (programs, card, inf, wanted, report);
         _log = log ?? (_ => { });
         _now = now ?? (() => DateTime.UtcNow);
+        _tidy = tidy ?? (() => { });
         _tick = _since = _now();
         var first = wanted();
         (_retrySeen, _sendSeen, _doneSeen) = (first.Retry, first.Send, first.Done);
@@ -131,6 +134,7 @@ public sealed partial class BorrowService
                 GiveBackNow();
                 break;
             case Step.Booting when _ready:
+                _log($"the card was ready {(now - _since).TotalSeconds:0.0} s after it was taken");
                 if (!Start(ref _awdl, _programs.StartAwdl, "AWDL daemon")) Fail("radio-missing");
                 else
                 {
@@ -244,8 +248,10 @@ public sealed partial class BorrowService
     private void GiveBackNow()
     {
         _report(Status(LinkStates.Releasing));
+        var started = _now();
         StopAwdl();
         StopRadio();    // it ends by itself once the AWDL daemon has gone
+        _log($"the programs stopped in {(_now() - started).TotalSeconds:0.0} s");
         if (!_used) _closerUntil = _now() + Cooldown;
         _lingering = true;
         if (GiveBack()) Enter(Step.Idle);
@@ -281,6 +287,7 @@ public sealed partial class BorrowService
             if (_card.Holder() != CardHolder.Wifi) _card.GiveBack();
             _taken = false;
             _log("the Wi-Fi card: given back");
+            _tidy();
             return true;
         }
         catch (Exception error)

@@ -193,12 +193,20 @@ public static class LinkHost
         var card = new WindowsCard();
         // Left with our driver by a crash or a restart: Windows gets it first.
         WifiCard.GiveBackNow(card, logs);
+        WindowsCard.StartWifiService();
         var programs = new LinkPrograms(root, logs, handle => RadioSupervisor.AssignToJob(job, handle));
         var wanted = LinkWanted.DefaultPath;
+        // One tidying at a time, beside the service: it is slow and nothing waits for it.
+        var tidying = Task.CompletedTask;
+        void Tidy()
+        {
+            if (tidying.IsCompleted) tidying = Task.Run(WindowsCard.Tidy);
+        }
         BorrowService Make() => new(programs, card, WifiCard.PackageInf(root), () => LinkWanted.Read(wanted),
-                                    status => status.Write(StatusPath), Log);
+                                    status => status.Write(StatusPath), Log, tidy: Tidy);
         var service = Make();
         Log("the service started");
+        Tidy();     // what a crash or an earlier version left
         try
         {
             while (!stop.WaitOne(200))

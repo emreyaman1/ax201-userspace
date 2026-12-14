@@ -205,7 +205,7 @@ static void LinkCommandConnect(void)
         return;
     }
     g_io_failed = FALSE;
-    g_device = OpenProbe(120);          /* 30 s */
+    g_device = OpenProbe(300);          /* 30 s */
     if (g_device == INVALID_HANDLE_VALUE) {
         printf("@state failed driver\n");
         return;

@@ -145,17 +145,23 @@ public sealed class WindowsCard : ICard
 
     public void Take(string inf)
     {
-        var holder = Holder();
+        var clock = Stopwatch.StartNew();
+        // Each asked for once: they are what takes the time here.
+        var devices = Devices();
+        var drivers = Drivers();
+        var holder = WifiCard.HolderFrom(devices, drivers);
         if (holder == CardHolder.Missing) throw new CardException("The Wi-Fi card was not found.");
         // Wi-Fi's adapter goes with the card, and its saved networks are filed under it: noted to bring them back.
         if (holder == CardHolder.Wifi)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(NotedAdapter)!);
-            if (Adapter() is { } adapter) File.WriteAllText(NotedAdapter, adapter);
-            // Its own driver, to go straight back to.
-            if (DriverOnCard() is { Length: > 0 } own) File.WriteAllText(NotedDriver, own);
+            if (AdapterFrom(devices) is { } adapter) File.WriteAllText(NotedAdapter, adapter);
+            // Its own driver, to go straight back to, and the network to join again.
+            if (DriverOnCard(devices) is { Length: > 0 } own) File.WriteAllText(NotedDriver, own);
+            if (Wlan.ConnectedProfile() is { } network) File.WriteAllText(NotedNetwork, network);
+            else File.Delete(NotedNetwork);
         }
-        if (WifiCard.OwnPackages(Drivers()).Count == 0)
+        if (WifiCard.OwnPackages(drivers).Count == 0)
         {
             var (added, _) = PnpUtil("/add-driver", inf);
             if (added != 0)
@@ -165,20 +171,72 @@ public sealed class WindowsCard : ICard
         if (!UpdateDriverForPlugAndPlayDevicesW(IntPtr.Zero, WifiCard.HardwareId, inf, force, out var reboot))
             throw new CardException($"Windows would not give the Wi-Fi card to axdrop's driver (error 0x{Marshal.GetLastWin32Error():X8}).");
         if (reboot) throw new CardException("Windows wants a restart before the card works with axdrop's driver.");
+        Say($"took the card in {clock.ElapsedMilliseconds} ms");
     }
 
     public void GiveBack()
     {
-        if (!SwitchBack()) RemovePackages();
-        // Wi-Fi is back whatever happens to the saved networks: a failure there is only written down.
+        var clock = Stopwatch.StartNew();
+        // The Wi-Fi service is down while the card moves: it reads its records when it starts,
+        // and then finds the new adapter with its networks already there.
+        Run("net.exe", "stop", "wlansvc", "/y");
+        var stopped = clock.ElapsedMilliseconds;
+        long switched = 0, carried = 0;
+        string? adapter = null;
         try
         {
-            Say(CarryProfiles());
+            if (!SwitchBack()) RemovePackages();
+            switched = clock.ElapsedMilliseconds;
+            // Wi-Fi is back whatever happens to the saved networks: a failure there is only written down.
+            try
+            {
+                adapter = NewAdapter();
+                Say(adapter is null ? "saved networks not brought back: the new Wi-Fi adapter did not appear"
+                                    : CarryProfiles(adapter));
+            }
+            catch (Exception error)
+            {
+                Say($"saved networks not brought back: {error.Message}");
+            }
+            carried = clock.ElapsedMilliseconds;
         }
-        catch (Exception error)
+        finally
         {
-            Say($"saved networks not brought back: {error.Message}");
+            if (Run("net.exe", "start", "wlansvc") != 0) Say("the Wi-Fi service did not start again");
         }
+        var joined = adapter is not null && Rejoin(adapter);
+        Say($"gave back: service stopped {stopped}, card {switched}, networks {carried}, "
+            + $"{(joined ? "joining" : "not joining")} {clock.ElapsedMilliseconds} ms");
+    }
+
+    /// <summary>Joins the network in use before the card was taken, without waiting for Windows to.</summary>
+    private static bool Rejoin(string adapter)
+    {
+        try
+        {
+            if (!File.Exists(NotedNetwork) || !Guid.TryParse(adapter, out var id)) return false;
+            var network = File.ReadAllText(NotedNetwork);
+            var clock = Stopwatch.StartNew();
+            while (!Wlan.Connect(id, network))
+            {
+                if (clock.Elapsed > TimeSpan.FromSeconds(8)) return false;
+                Thread.Sleep(100);
+            }
+            File.Delete(NotedNetwork);
+            return true;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    private static string? NewAdapter()
+    {
+        var clock = Stopwatch.StartNew();
+        string? adapter;
+        while ((adapter = AdapterFrom(Devices())) is null && clock.Elapsed < BackWithin) Thread.Sleep(100);
+        return adapter;
     }
 
     /// <summary>Straight to the driver the card had: much quicker than removing ours, which stays
@@ -212,31 +270,70 @@ public sealed class WindowsCard : ICard
     private static bool Started()
     {
         var clock = Stopwatch.StartNew();
-        while (!WifiCard.StartedWithWifi(Devices(), Drivers()))
+        var drivers = Drivers();
+        while (!WifiCard.StartedWithWifi(Devices(), drivers))
         {
             if (clock.Elapsed > BackWithin) return false;
-            Thread.Sleep(500);
+            Thread.Sleep(100);
         }
         return true;
     }
 
-    private static string? DriverOnCard() =>
-        (string?)XDocument.Parse(Devices()).Descendants("Device").FirstOrDefault()?.Element("DriverName");
+    private static string? DriverOnCard(string devicesXml) =>
+        (string?)XDocument.Parse(devicesXml).Descendants("Device").FirstOrDefault()?.Element("DriverName");
 
-    private static string NotedDriver => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "axdrop", "wifi-driver.txt");
-    private static string NotedAdapter => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "axdrop", "wifi-adapter.txt");
+    private static string Noted(string file) => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "axdrop", file);
+    private static string NotedDriver => Noted("wifi-driver.txt");
+    private static string NotedAdapter => Noted("wifi-adapter.txt");
+    private static string NotedNetwork => Noted("wifi-network.txt");
     private static string ProfileFolders => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Microsoft", "Wlansvc", "Profiles", "Interfaces");
 
-    private static void Say(string line) =>
-        File.AppendAllLines(Path.Combine(RadioSupervisor.LogFolder, "wifi.log"), [$"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {line}"]);
+    private static void Say(string line)
+    {
+        try
+        {
+            Directory.CreateDirectory(RadioSupervisor.LogFolder);
+            File.AppendAllLines(Path.Combine(RadioSupervisor.LogFolder, "wifi.log"),
+                                [$"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {line}"]);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
+
+    /// <summary>Windows' Wi-Fi service is stopped for a moment while the card moves back: whatever
+    /// ended that move half way, this starts it. Does nothing while it runs.</summary>
+    public static void StartWifiService() => Run("net.exe", "start", "wlansvc");
+
+    /// <summary>Clears away what earlier moves of the card left in Windows (see Leftovers). Slow
+    /// enough to be done with the internet already back.</summary>
+    public static void Tidy()
+    {
+        try
+        {
+            var ghosts = Leftovers.GhostsFrom(PnpUtil("/enum-devices", "/class", "Net", "/disconnected", "/format", "xml").Output);
+            var devices = Devices();
+            var current = WifiCard.HolderFrom(devices, Drivers()) == CardHolder.Wifi ? AdapterFrom(devices) : null;
+            var cleared = Leftovers.Clean(Registry.LocalMachine, ProfileFolders, current, ghosts, instance =>
+            {
+                var (code, _) = PnpUtil("/remove-device", instance);
+                if (code != 0) throw new CardException($"pnputil {code}");
+            });
+            if (cleared is not { Devices: 0, Adapters: 0, Failed: 0 })
+                Say($"tidied: {cleared.Devices} hidden devices, {cleared.Adapters} old adapters, {cleared.Failed} refused");
+        }
+        catch (Exception error)
+        {
+            Say($"could not tidy: {error.Message}");
+        }
+    }
 
     /// <summary>The adapter Windows made for the card (its NetCfgInstanceId), while Wi-Fi's driver has it.</summary>
-    private static string? Adapter()
+    private static string? AdapterFrom(string devicesXml)
     {
-        var instance = (string?)XDocument.Parse(Devices()).Descendants("Device").FirstOrDefault()?.Attribute("InstanceId");
+        var instance = (string?)XDocument.Parse(devicesXml).Descendants("Device").FirstOrDefault()?.Attribute("InstanceId");
         if (instance is null) return null;
         using var device = Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Enum\{instance}");
         if (device?.GetValue("Driver") is not string driver) return null;
@@ -245,45 +342,23 @@ public sealed class WindowsCard : ICard
     }
 
     /// <summary>Gives the new adapter the saved networks of the one Wi-Fi had before (see WifiCard.ProfilesSource).</summary>
-    private static string CarryProfiles()
+    private static string CarryProfiles(string adapter)
     {
         var noted = File.Exists(NotedAdapter) ? File.ReadAllText(NotedAdapter).Trim() : null;
         File.Delete(NotedAdapter);
-        var clock = Stopwatch.StartNew();
-        string? adapter = null, name = null;
-        while ((adapter = Adapter()) is null
-               || (name = NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(one => one.Id == adapter)?.Name) is null)
-        {
-            if (clock.Elapsed > BackWithin) return "saved networks not brought back: the new Wi-Fi adapter did not appear";
-            Thread.Sleep(500);
-        }
         if (!Directory.Exists(ProfileFolders)) return "no saved networks to bring back";
         var folders = Directory.GetDirectories(ProfileFolders)
             .Select(folder => new ProfileFolder(Path.GetFileName(folder), Directory.GetLastWriteTimeUtc(folder),
                                                 Directory.GetFiles(folder, "*.xml").Length))
             .ToList();
-        var live = NetworkInterface.GetAllNetworkInterfaces().Select(one => one.Id).ToList();
+        var live = NetworkInterface.GetAllNetworkInterfaces().Select(one => one.Id).Append(adapter).ToList();
         if (WifiCard.ProfilesSource(noted, folders, live) is not { } source) return "no saved networks to bring back";
         using var records = Registry.LocalMachine.OpenSubKey(SavedNetworks.Records, writable: true);
         if (records is null) return "saved networks not brought back: Windows keeps no records of them";
         // Without a note of where it came from, an adapter with networks of its own is left as it is.
-        if ((noted is null && SavedNetworks.HasOwn(records, adapter))
-            || SavedNetworks.Missing(records, ProfileFolders, source, adapter).Count == 0)
-            return "the Wi-Fi adapter kept its saved networks";
-        // The Wi-Fi service writes its records itself and reads them when it starts.
-        Run("net.exe", "stop", "wlansvc", "/y");
-        int added;
-        bool started;
-        try
-        {
-            added = SavedNetworks.Copy(records, ProfileFolders, source, adapter);
-        }
-        finally
-        {
-            started = Run("net.exe", "start", "wlansvc") == 0;
-        }
-        return $"brought back {added} saved networks from adapter {source}"
-               + (started ? "" : "; the Wi-Fi service did not restart");
+        if (noted is null && SavedNetworks.HasOwn(records, adapter)) return "the Wi-Fi adapter kept its saved networks";
+        var added = SavedNetworks.Copy(records, ProfileFolders, source, adapter);
+        return $"brought back {added} saved networks from adapter {source}";
     }
 
     private static int Run(string program, params string[] arguments)

@@ -1133,7 +1133,7 @@ static HANDLE OpenProbe(int attempts)
             return CreateFileW(list, GENERIC_READ | GENERIC_WRITE, 0, NULL,
                                OPEN_EXISTING, 0, NULL);
         }
-        Sleep(250);
+        Sleep(100);
     }
     SetLastError(ERROR_FILE_NOT_FOUND);
     return INVALID_HANDLE_VALUE;
@@ -1293,7 +1293,7 @@ int main(int argc, char **argv)
          * the driver. It is waited for, three minutes unless told. */
         printf("MEMORY_READY\n");
     }
-    g_device = OpenProbe(service ? service_wait * 4 : 40);
+    g_device = OpenProbe(service ? service_wait * 10 : 100);
     if (g_device == INVALID_HANDLE_VALUE) {
         printf("Windows hatasi %lu\n", GetLastError());
         FreeBlocks();

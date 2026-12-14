@@ -44,6 +44,7 @@ public static class Checks
             States(app);
             Card();
             Networks(Path.Combine(folder, "networks"));
+            Tidying(Path.Combine(folder, "tidy"));
             RadioWatch(app);
             Carrying(folder);
             Supervisor(Path.Combine(folder, "supervised"));
@@ -877,6 +878,83 @@ public static class Checks
         {
             Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(branch, throwOnMissingSubKey: false);
         }
+    }
+
+    /// <summary>What a card switch leaves behind is cleared, and nothing that is still needed.</summary>
+    private static void Tidying(string folder)
+    {
+        if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+        var branch = $@"Software\axdrop-tidy-{Environment.ProcessId}";
+        using var root = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(branch);
+        try
+        {
+            const string net = @"\{4D36E972-E325-11CE-BFC1-08002BE10318}";
+            const string classes = @"SYSTEM\CurrentControlSet\Control\Class" + net;
+            const string tcpip = @"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces";
+            string Id(char digit) => "{" + new string(digit, 8) + "-0000-0000-0000-000000000000}";
+            string now = Id('1'), old = Id('2'), precious = Id('3'), ghostly = Id('4'), other = Id('5');
+            var ghost = Leftovers.VirtualPrefix + "4&1&0&11";
+            void Set(string path, string name, string value)
+            {
+                using var key = root.CreateSubKey(path);
+                key.SetValue(name, value);
+            }
+            bool Exists(string path)
+            {
+                using var key = root.OpenSubKey(path);
+                return key is not null;
+            }
+            void Adapter(string adapter, params string[] networks)
+            {
+                Directory.CreateDirectory(Path.Combine(folder, adapter));
+                var ids = new List<string>();
+                foreach (var network in networks)
+                {
+                    var id = "{" + network + "}";
+                    ids.Add(id);
+                    File.WriteAllText(Path.Combine(folder, adapter, id + ".xml"), $"<WLANProfile><name>{network}</name></WLANProfile>");
+                }
+                using var key = root.CreateSubKey($@"{SavedNetworks.Records}\{adapter}");
+                key.SetValue("ProfileList", ids.ToArray(), Microsoft.Win32.RegistryValueKind.MultiString);
+                Set($@"{tcpip}\{adapter}", "x", "y");
+            }
+            Adapter(now, "school", "dorm");
+            Adapter(old, "school");
+            Adapter(precious, "school", "lab");
+            Adapter(other, "dorm");
+            Set($@"{classes}\0001", "NetCfgInstanceId", now);
+            Set($@"{classes}\0002", "NetCfgInstanceId", ghostly);
+            Set($@"{classes}\0003", "NetCfgInstanceId", other);
+            Set($@"SYSTEM\CurrentControlSet\Enum\{ghost}", "Driver", "{4D36E972-E325-11CE-BFC1-08002BE10318}\\0002");
+            Set($@"{tcpip}\{ghostly}", "x", "y");
+
+            var removed = new List<string>();
+            var cleared = Leftovers.Clean(root, folder, now, [ghost], id =>
+            {
+                removed.Add(id);
+                root.DeleteSubKeyTree($@"{classes}\0002");
+            });
+            Expect(removed is [var one] && one == ghost && cleared is { Devices: 1, Adapters: 2, Failed: 0 },
+                   $"the hidden device is removed, and the two adapters nobody has are forgotten ({cleared})");
+            Expect(!Exists($@"{SavedNetworks.Records}\{old}") && !Exists($@"{tcpip}\{old}") && !Exists($@"{tcpip}\{ghostly}")
+                   && !Directory.Exists(Path.Combine(folder, old)), "their records, settings and files are gone");
+            Expect(Exists($@"{SavedNetworks.Records}\{precious}") && Directory.Exists(Path.Combine(folder, precious)),
+                   "an adapter holding a network the current one lacks is kept");
+            Expect(Exists($@"{SavedNetworks.Records}\{now}") && Exists($@"{SavedNetworks.Records}\{other}"),
+                   "the current adapter and one a device still has are left alone");
+            Expect(Leftovers.Clean(root, folder, Id('9'), [], _ => { }) is { Adapters: 0 } && Exists($@"{SavedNetworks.Records}\{precious}"),
+                   "while the current adapter has no networks yet, nothing is forgotten");
+            Expect(Leftovers.GhostsFrom($"<PnpUtil><Device InstanceId=\"{System.Security.SecurityElement.Escape(ghost)}\"/>"
+                                        + "<Device InstanceId=\"ROOT\\NET\\0000\"/></PnpUtil>") is [var found] && found == ghost,
+                   "only the Wi-Fi Direct devices are taken for ghosts");
+        }
+        finally
+        {
+            Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(branch, throwOnMissingSubKey: false);
+        }
+        // The WLAN API's structures, against this PC: it answers, on a network or not.
+        var asked = Wlan.ConnectedProfile();
+        Expect(asked is null || asked.Length is > 0 and < 256, "Windows says which saved network is in use");
     }
 
     /// <summary>The borrowing service's decisions: Windows keeps the card until an iPhone needs it.</summary>

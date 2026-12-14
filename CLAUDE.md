@@ -19,13 +19,16 @@ programımızla sürüp iPhone ile AirDrop yapmak; hedef: Wi-Fi kopmadan. Ayrın
   görüldü). İkisi aynı adla taşınır (`SavedNetworks.cs`, `wifi-networks.ps1`);
   aynı yöntemle sistemdeki 29 kayıt geri getirildi, Windows hepsini listeliyor
   (okul girişiyle bağlanmak henüz denenmedi).
-* Kartsız kontroller: `axdrop.exe --check <klasör>` 220/220. Paket:
+* Kartsız kontroller: `axdrop.exe --check <klasör>` 227/227. Paket:
   `%USERPROFILE%\axdrop-dist\AXDrop` (`install.cmd`; `-DryRun` denendi).
 * Kurulu program gerçek kartta: bilgisayar telefonda ~7 sn'de göründü (önce 26);
   internet kesintisi 1. aktarım ~50 sn, 2. aktarım ~31 sn; aktarımdan sonra
   geri gelmesi 11-13 sn (en büyük sabit pay). 29 kayıtlı ağ iki geçişte de
-  korundu. Geçişten sonra Windows başka bir kayıtlı ağa bağlanabiliyor. Her
-  geçiş eski bir bağdaştırıcı kaydı bırakıyor (temizlenmiyor).
+  korundu.
+* Artıklar ve hız (14 Aralık gece, kartta henüz denenmedi): her geçiş 2 gizli
+  "Wi-Fi Direct" aygıtı + eski bağdaştırıcı kayıtları bırakıyordu; `Leftovers.cs`
+  her geri vermeden sonra temizliyor. Geri verirken `wlansvc` baştan durduruluyor,
+  önceki ağa hemen bağlanılıyor (`Wlan.cs`); adım süreleri `wifi.log`'da.
 
 ### Güncel (12 Aralık gecesi): donanım denemelerinin özeti
 
