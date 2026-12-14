@@ -186,33 +186,72 @@ public sealed class WindowsCard : ICard
         // and then finds the new adapter with its networks already there.
         _stopping?.Wait();
         _stopping = null;
-        long switched = 0, carried = 0;
+        var before = File.Exists(NotedAdapter) ? File.ReadAllText(NotedAdapter).Trim() : null;
+        var instance = InstanceFrom(Devices());
+        long switched = 0, resumed = 0;
         string? adapter = null;
+        var switching = Task.Run(SwitchBack);
         try
         {
-            if (!SwitchBack()) RemovePackages();
+            // Windows makes the new adapter before the driver has finished starting: its networks
+            // are filed and the service started then, beside the rest of the driver's start.
+            string? early = null;
+            while (instance is not null && early is null && !switching.IsCompleted)
+            {
+                if (AdapterOf(instance) is { } made && !string.Equals(made, before, StringComparison.OrdinalIgnoreCase))
+                    early = made;
+                else Thread.Sleep(20);
+            }
+            if (early is not null)
+            {
+                Resume(early);
+                resumed = clock.ElapsedMilliseconds;
+            }
+            var back = switching.GetAwaiter().GetResult();
+            if (!back) RemovePackages();
             switched = clock.ElapsedMilliseconds;
-            Run("net.exe", "stop", "wlansvc", "/y");    // at once when it is stopped already
-            // Wi-Fi is back whatever happens to the saved networks: a failure there is only written down.
-            try
+            adapter = back ? early : null;
+            if (adapter is null)
             {
                 adapter = NewAdapter();
-                Say(adapter is null ? "saved networks not brought back: the new Wi-Fi adapter did not appear"
-                                    : CarryProfiles(adapter));
+                if (adapter is null) Say("saved networks not brought back: the new Wi-Fi adapter did not appear");
+                else Resume(adapter);
+                resumed = clock.ElapsedMilliseconds;
             }
-            catch (Exception error)
-            {
-                Say($"saved networks not brought back: {error.Message}");
-            }
-            carried = clock.ElapsedMilliseconds;
         }
         finally
         {
-            if (Run("net.exe", "start", "wlansvc") != 0) Say("the Wi-Fi service did not start again");
+            StartService();     // whatever happened above
         }
         var joined = adapter is not null && Rejoin(adapter);
-        Say($"gave back: card {switched}, networks {carried}, "
+        if (!joined) Run("net.exe", "start", "wlansvc");    // and waited for, should that not have taken
+        Say($"gave back: card {switched}, service asked {resumed}, "
             + $"{(joined ? "joining" : "not joining")} {clock.ElapsedMilliseconds} ms");
+    }
+
+    /// <summary>Files the saved networks under `adapter` with the Wi-Fi service stopped, and starts it.</summary>
+    private static void Resume(string adapter)
+    {
+        Run("net.exe", "stop", "wlansvc", "/y");    // at once when it is stopped already
+        // Wi-Fi is back whatever happens to the saved networks: a failure there is only written down.
+        try
+        {
+            Say(CarryProfiles(adapter));
+        }
+        catch (Exception error)
+        {
+            Say($"saved networks not brought back: {error.Message}");
+        }
+        StartService();
+    }
+
+    /// <summary>Asks for the Wi-Fi service without waiting for it, as net.exe would for seconds:
+    /// joining the network waits only for as long as it takes.</summary>
+    private static void StartService()
+    {
+        const int alreadyRunning = 1056;
+        var code = Run("sc.exe", "start", "wlansvc");
+        if (code != 0 && code != alreadyRunning) Say($"the Wi-Fi service did not start again (sc {code})");
     }
 
     /// <summary>Joins the network in use before the card was taken, without waiting for Windows to.</summary>
@@ -226,7 +265,7 @@ public sealed class WindowsCard : ICard
             while (!Wlan.Connect(id, network))
             {
                 if (clock.Elapsed > TimeSpan.FromSeconds(8)) return false;
-                Thread.Sleep(100);
+                Thread.Sleep(50);
             }
             File.Delete(NotedNetwork);
             return true;
@@ -252,12 +291,14 @@ public sealed class WindowsCard : ICard
         if (!File.Exists(NotedDriver)) return false;
         var inf = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "INF",
                                Path.GetFileName(File.ReadAllText(NotedDriver).Trim()));
+        // Asked for beside the switch: they do not change with it, and take a moment.
+        var drivers = Task.Run(Drivers);
         const uint force = 1;
         if (!File.Exists(inf)
             || !UpdateDriverForPlugAndPlayDevicesW(IntPtr.Zero, WifiCard.HardwareId, inf, force, out var reboot)
             || reboot)
             return false;
-        return Started();
+        return Started(drivers.Result);
     }
 
     /// <summary>Removes our package and lets Windows pick the card's driver again.</summary>
@@ -273,10 +314,10 @@ public sealed class WindowsCard : ICard
         if (!Started()) throw new CardException("The Wi-Fi card did not come back within 20 seconds.");
     }
 
-    private static bool Started()
+    private static bool Started(string? known = null)
     {
         var clock = Stopwatch.StartNew();
-        var drivers = Drivers();
+        var drivers = known ?? Drivers();
         while (!WifiCard.StartedWithWifi(Devices(), drivers))
         {
             if (clock.Elapsed > BackWithin) return false;
@@ -337,10 +378,14 @@ public sealed class WindowsCard : ICard
     }
 
     /// <summary>The adapter Windows made for the card (its NetCfgInstanceId), while Wi-Fi's driver has it.</summary>
-    private static string? AdapterFrom(string devicesXml)
+    private static string? AdapterFrom(string devicesXml) =>
+        InstanceFrom(devicesXml) is { } instance ? AdapterOf(instance) : null;
+
+    private static string? InstanceFrom(string devicesXml) =>
+        (string?)XDocument.Parse(devicesXml).Descendants("Device").FirstOrDefault()?.Attribute("InstanceId");
+
+    private static string? AdapterOf(string instance)
     {
-        var instance = (string?)XDocument.Parse(devicesXml).Descendants("Device").FirstOrDefault()?.Attribute("InstanceId");
-        if (instance is null) return null;
         using var device = Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Enum\{instance}");
         if (device?.GetValue("Driver") is not string driver) return null;
         using var software = Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Control\Class\{driver}");

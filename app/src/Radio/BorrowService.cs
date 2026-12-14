@@ -20,7 +20,7 @@ public sealed partial class BorrowService
 {
     // The radio program gives up on memory by itself; ending it sooner only loses what it gathered.
     public static readonly TimeSpan MemoryWait = TimeSpan.FromMinutes(10), ReadyWait = TimeSpan.FromSeconds(60),
-        AfterDone = TimeSpan.FromMilliseconds(700), PhoneGone = TimeSpan.FromSeconds(20),
+        AfterDone = TimeSpan.FromMilliseconds(500), PhoneGone = TimeSpan.FromSeconds(20),
         NothingHappens = TimeSpan.FromSeconds(90), Longest = TimeSpan.FromMinutes(10),
         AppSilence = TimeSpan.FromSeconds(20), Cooldown = TimeSpan.FromMinutes(2),
         ShortRetry = TimeSpan.FromMinutes(1), Quiet = TimeSpan.FromSeconds(5);

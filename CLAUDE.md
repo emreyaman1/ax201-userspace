@@ -34,7 +34,11 @@ programımızla sürüp iPhone ile AirDrop yapmak; hedef: Wi-Fi kopmadan. Ayrın
   elinde tutuyor; önceki kurulumda bu ~3 dk sürüyordu), internet kesintisi
   ~17-20 sn (3 sn'lik sahte aktarım dahil, hotspot ağında), 29 ağ korundu, aynı
   ağa dönüldü. 85 gizli aygıt + 127 eski kayıt silindi; her geçişten sonra
-  çıkanlar da siliniyor. Gerçek telefonla yeni sürüm henüz denenmedi.
+  çıkanlar da siliniyor. Gerçek telefonla bir fotoğraf: duyuldu -> kaydedildi
+  9,6 sn (2,6 sn'si kişinin seçmesi), kaydedildi -> ağa bağlandı 8,9 sn.
+* Geri verme kısaltıldı, **henüz kurulmadı**: yeni bağdaştırıcı kimliği sürücü
+  bitmeden okunup kayıtlar yazılıyor, `wlansvc` `sc start` ile beklenmeden
+  başlatılıyor; hizmet döngüsü 50 ms, dosya sonrası bekleme 0,5 sn.
 * Yurt ağında dış adrese ping güvenilir ölçü değil (bir kez 15/15 cevapsızken
   web çalışıyordu).
 
@@ -136,6 +140,9 @@ hemen günlük kullanım sağlar) ya da önce WPA2 (ev ağlarının çoğu için
 * Hata 1450 (boş 2 MB bellek bloğu yok, ~1 gün açık kalınca): `fwboot` Windows'un
   önbelleğini boşaltıp yeniden dener (14 Aralık'ta yeniden başlatmadan tuttu).
   Yine olmazsa bilgisayarı gerçekten "Yeniden başlat".
+* Claude uygulamasının içinden `%LOCALAPPDATA%\axdrop` okunursa 2 Aralık'tan
+  kalma özel bir kopya görünür (ayar, `engine.log`); gerçeği Terminal sekmesinden
+  okunur.
 * `python` PATH'te olmayabilir:
   `%LOCALAPPDATA%\Programs\Python\Python313\python.exe`. `python -I` komşu
   modülleri bulamaz.

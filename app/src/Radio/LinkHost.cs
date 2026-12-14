@@ -212,7 +212,7 @@ public static class LinkHost
         Tidy();     // what a crash or an earlier version left
         try
         {
-            while (!stop.WaitOne(200))
+            while (!stop.WaitOne(50))
             {
                 try
                 {
