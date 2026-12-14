@@ -953,8 +953,18 @@ public static class Checks
             Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(branch, throwOnMissingSubKey: false);
         }
         // The WLAN API's structures, against this PC: it answers, on a network or not.
-        var asked = Wlan.ConnectedProfile();
-        Expect(asked is null || asked.Length is > 0 and < 256, "Windows says which saved network is in use");
+        var asked = Wlan.Current();
+        Expect(asked is null || asked.Profile.Length is > 0 and < 256, "Windows says which saved network is in use");
+        // netsh names the same access point, so the address is read from the right place.
+        using var netsh = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("netsh.exe", "wlan show interfaces")
+        {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true,
+        })!;
+        var shown = System.Text.RegularExpressions.Regex.Match(netsh.StandardOutput.ReadToEnd(), @"BSSID\s*:\s*([0-9a-f]{2}(:[0-9a-f]{2}){5})");
+        netsh.WaitForExit();
+        Expect(asked is null || !shown.Success
+               || Convert.ToHexString(asked.AccessPoint).Equals(shown.Groups[1].Value.Replace(":", ""), StringComparison.OrdinalIgnoreCase),
+               "and which access point of it, as netsh names it");
     }
 
     /// <summary>The borrowing service's decisions: Windows keeps the card until an iPhone needs it.</summary>

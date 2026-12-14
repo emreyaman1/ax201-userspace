@@ -158,7 +158,9 @@ public sealed class WindowsCard : ICard
             if (AdapterFrom(devices) is { } adapter) File.WriteAllText(NotedAdapter, adapter);
             // Its own driver, to go straight back to, and the network to join again.
             if (DriverOnCard(devices) is { Length: > 0 } own) File.WriteAllText(NotedDriver, own);
-            if (Wlan.ConnectedProfile() is { } network) File.WriteAllText(NotedNetwork, network);
+            // And the access point: a new adapter picks one afresh, and may pick a far one.
+            if (Wlan.Current() is { } joinedTo)
+                File.WriteAllLines(NotedNetwork, [joinedTo.Profile, Convert.ToHexString(joinedTo.AccessPoint)]);
             else File.Delete(NotedNetwork);
         }
         if (WifiCard.OwnPackages(drivers).Count == 0)
@@ -226,7 +228,7 @@ public sealed class WindowsCard : ICard
         var joined = adapter is not null && Rejoin(adapter);
         if (!joined) Run("net.exe", "start", "wlansvc");    // and waited for, should that not have taken
         Say($"gave back: card {switched}, service asked {resumed}, "
-            + $"{(joined ? "joining" : "not joining")} {clock.ElapsedMilliseconds} ms");
+            + $"{(joined ? "joined" : "not joined")} {clock.ElapsedMilliseconds} ms");
     }
 
     /// <summary>Files the saved networks under `adapter` with the Wi-Fi service stopped, and starts it.</summary>
@@ -260,17 +262,23 @@ public sealed class WindowsCard : ICard
         try
         {
             if (!File.Exists(NotedNetwork) || !Guid.TryParse(adapter, out var id)) return false;
-            var network = File.ReadAllText(NotedNetwork);
+            var noted = File.ReadAllLines(NotedNetwork);
+            if (noted.Length == 0) return false;
+            var point = noted.Length > 1 ? Convert.FromHexString(noted[1]) : null;
             var clock = Stopwatch.StartNew();
-            while (!Wlan.Connect(id, network))
+            while (clock.Elapsed < TimeSpan.FromSeconds(10))
             {
-                if (clock.Elapsed > TimeSpan.FromSeconds(8)) return false;
-                Thread.Sleep(50);
+                // The access point it was on while that can be heard; after that whichever Windows finds.
+                if (Wlan.Join(id, noted[0], clock.Elapsed < TimeSpan.FromSeconds(5) ? point : null))
+                {
+                    File.Delete(NotedNetwork);
+                    return true;
+                }
+                Thread.Sleep(200);
             }
-            File.Delete(NotedNetwork);
-            return true;
+            return false;
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or FormatException)
         {
             return false;
         }

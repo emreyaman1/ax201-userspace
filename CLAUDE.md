@@ -36,9 +36,16 @@ programımızla sürüp iPhone ile AirDrop yapmak; hedef: Wi-Fi kopmadan. Ayrın
   ağa dönüldü. 85 gizli aygıt + 127 eski kayıt silindi; her geçişten sonra
   çıkanlar da siliniyor. Gerçek telefonla bir fotoğraf: duyuldu -> kaydedildi
   9,6 sn (2,6 sn'si kişinin seçmesi), kaydedildi -> ağa bağlandı 8,9 sn.
-* Geri verme kısaltıldı, **henüz kurulmadı**: yeni bağdaştırıcı kimliği sürücü
-  bitmeden okunup kayıtlar yazılıyor, `wlansvc` `sc start` ile beklenmeden
-  başlatılıyor; hizmet döngüsü 50 ms, dosya sonrası bekleme 0,5 sn.
+* Geri verme kısaltıldı (kartta denendi: 5-5,5 sn -> 3,1-3,3 sn): yeni
+  bağdaştırıcı kimliği sürücü bitmeden okunup kayıtlar yazılıyor, `wlansvc`
+  `sc start` ile beklenmeden başlatılıyor; döngü 50 ms, dosya sonrası 0,5 sn.
+* Aynı denemede sorun: ilk bağlanma isteği erken gidip başarısız oluyor (8002,
+  Windows 3 sn sonra kendi bağlanıyor) ve yeni bağdaştırıcı önceki 2,4 GHz
+  yerine zayıf bir 5 GHz noktasını seçiyor (-85 dBm, dakikalarca teklemek).
+  Düzeltme **henüz kurulmadı**: `Wlan.Join` sonucu bekleyip yineliyor, önce
+  geçişten önceki erişim noktasını (BSSID) istiyor (5 sn; sonra herhangi biri).
+  Takas: o bağlantı sürdükçe sürücü başka noktaya geçmeyebilir.
+  `--check` 231/231.
 * Yurt ağında dış adrese ping güvenilir ölçü değil (bir kez 15/15 cevapsızken
   web çalışıyordu).
 
