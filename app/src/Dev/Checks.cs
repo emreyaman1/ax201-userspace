@@ -828,19 +828,55 @@ public static class Checks
                "closing the service ends the programs and gives Wi-Fi back");
     }
 
-    /// <summary>The saved networks move to the new adapter as the files they are.</summary>
+    /// <summary>The saved networks move to the new adapter: their files and the records that list them.</summary>
     private static void Networks(string folder)
     {
         if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
-        var from = Directory.CreateDirectory(Path.Combine(folder, "{BEFORE}")).FullName;
-        var to = Path.Combine(folder, "{NOW}");
-        File.WriteAllText(Path.Combine(from, "{A}.xml"), "school");
-        File.WriteAllText(Path.Combine(from, "{B}.xml"), "dorm");
-        Directory.CreateDirectory(to);
-        File.WriteAllText(Path.Combine(to, "{B}.xml"), "newer");
-        Expect(WindowsCard.CopyProfiles(from, to) == 1 && File.ReadAllText(Path.Combine(to, "{A}.xml")) == "school"
-               && File.ReadAllText(Path.Combine(to, "{B}.xml")) == "newer" && WindowsCard.CopyProfiles(from, to) == 0,
-               "the networks the new adapter lacks are copied under their own names, once, and none is written over");
+        var branch = $@"Software\axdrop-check-{Environment.ProcessId}";
+        using var records = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(branch);
+        try
+        {
+            void Network(string adapter, string id, string name, int order)
+            {
+                var file = Path.Combine(folder, adapter, id + ".xml");
+                Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+                File.WriteAllText(file, $"<WLANProfile xmlns=\"urn:x\"><name>{name}</name></WLANProfile>");
+                using var key = records.CreateSubKey($@"{adapter}\Profiles\{id}");
+                key.SetValue("ProfileIndex", order, Microsoft.Win32.RegistryValueKind.DWord);
+                using var meta = key.CreateSubKey("MetaData");
+                meta.SetValue("Seen", new byte[] { 1, 2 }, Microsoft.Win32.RegistryValueKind.Binary);
+            }
+            void Listed(string adapter, params string[] ids)
+            {
+                using var key = records.CreateSubKey(adapter);
+                key.SetValue("ProfileList", ids, Microsoft.Win32.RegistryValueKind.MultiString);
+            }
+            string[] List() => (string[])records.OpenSubKey("{NOW}")!.GetValue("ProfileList")!;
+            int Order(string id) => (int)records.OpenSubKey($@"{{NOW}}\Profiles\{id}")!.GetValue("ProfileIndex")!;
+
+            Network("{BEFORE}", "{A}", "school", 40);
+            Network("{BEFORE}", "{B}", "dorm", 39);
+            Network("{BEFORE}", "{C}", "Dorm", 38);
+            Listed("{BEFORE}", "{A}", "{B}", "{C}");
+            Network("{NOW}", "{D}", "dorm", 90);
+            Listed("{NOW}", "{D}");
+
+            Expect(SavedNetworks.Copy(records, folder, "{BEFORE}", "{NOW}") == 2 && List() is ["{D}", "{A}", "{C}"]
+                   && File.Exists(Path.Combine(folder, "{NOW}", "{A}.xml")) && !File.Exists(Path.Combine(folder, "{NOW}", "{B}.xml")),
+                   "the networks the new adapter lacks are listed and their files copied; a name it has is not doubled");
+            Expect(Order("{D}") == 90 && Order("{A}") == 89 && Order("{C}") == 88
+                   && records.OpenSubKey(@"{NOW}\Profiles\{A}\MetaData")!.GetValue("Seen") is byte[] { Length: 2 },
+                   "the one joined by hand stays first, and each record comes whole");
+            Expect(SavedNetworks.Copy(records, folder, "{BEFORE}", "{NOW}") == 0 && SavedNetworks.HasOwn(records, "{NOW}"),
+                   "a second time there is nothing to do");
+            Expect(SavedNetworks.Copy(records, folder, "{BEFORE}", "{FRESH}") == 3
+                   && SavedNetworks.Missing(records, folder, "{BEFORE}", "{FRESH}").Count == 0,
+                   "an adapter with nothing yet gets them all");
+        }
+        finally
+        {
+            Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(branch, throwOnMissingSubKey: false);
+        }
     }
 
     /// <summary>The borrowing service's decisions: Windows keeps the card until an iPhone needs it.</summary>

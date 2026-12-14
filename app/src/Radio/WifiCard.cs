@@ -262,35 +262,28 @@ public sealed class WindowsCard : ICard
             .Select(folder => new ProfileFolder(Path.GetFileName(folder), Directory.GetLastWriteTimeUtc(folder),
                                                 Directory.GetFiles(folder, "*.xml").Length))
             .ToList();
-        // A new adapter that already has saved networks (more than one joined by hand) is left as it is.
-        if (folders.Any(folder => folder.Adapter.Equals(adapter, StringComparison.OrdinalIgnoreCase) && folder.Count > 1))
-            return "the Wi-Fi adapter kept its saved networks";
         var live = NetworkInterface.GetAllNetworkInterfaces().Select(one => one.Id).ToList();
         if (WifiCard.ProfilesSource(noted, folders, live) is not { } source) return "no saved networks to bring back";
-        // Under the same names: a saved school sign-in belongs to the file's name, so nothing is typed again.
-        var added = CopyProfiles(Path.Combine(ProfileFolders, source), Path.Combine(ProfileFolders, adapter));
-        if (added > 0)
+        using var records = Registry.LocalMachine.OpenSubKey(SavedNetworks.Records, writable: true);
+        if (records is null) return "saved networks not brought back: Windows keeps no records of them";
+        // Without a note of where it came from, an adapter with networks of its own is left as it is.
+        if ((noted is null && SavedNetworks.HasOwn(records, adapter))
+            || SavedNetworks.Missing(records, ProfileFolders, source, adapter).Count == 0)
+            return "the Wi-Fi adapter kept its saved networks";
+        // The Wi-Fi service writes its records itself and reads them when it starts.
+        Run("net.exe", "stop", "wlansvc", "/y");
+        int added;
+        bool started;
+        try
         {
-            // Windows' Wi-Fi service reads the files when it starts.
-            Run("net.exe", "stop", "wlansvc", "/y");
-            if (Run("net.exe", "start", "wlansvc") != 0) return $"copied {added} saved networks; the Wi-Fi service did not restart";
+            added = SavedNetworks.Copy(records, ProfileFolders, source, adapter);
         }
-        return $"brought back {added} saved networks from adapter {source}";
-    }
-
-    /// <summary>Copies the networks `to` lacks; how many.</summary>
-    public static int CopyProfiles(string from, string to)
-    {
-        Directory.CreateDirectory(to);
-        var added = 0;
-        foreach (var file in Directory.GetFiles(from, "*.xml"))
+        finally
         {
-            var target = Path.Combine(to, Path.GetFileName(file));
-            if (File.Exists(target)) continue;
-            File.Copy(file, target);
-            added++;
+            started = Run("net.exe", "start", "wlansvc") == 0;
         }
-        return added;
+        return $"brought back {added} saved networks from adapter {source}"
+               + (started ? "" : "; the Wi-Fi service did not restart");
     }
 
     private static int Run(string program, params string[] arguments)

@@ -14,9 +14,12 @@ programımızla sürüp iPhone ile AirDrop yapmak; hedef: Wi-Fi kopmadan. Ayrın
   karta geçilir, aktarım bitince Intel sürücüsüne doğrudan dönülür. `LinkService`
   (kendi Wi-Fi istemcimiz) üründe artık kullanılmıyor.
 * Uygulama açık değilse (10-20 sn'de bir yazdığı "buradayım" kesilirse) kart
-  alınmaz. Kayıtlı ağlar dosya olarak, aynı adla kopyalanır (okul girişi korunur;
-  gerçek sistemde doğrulanmadı).
-* Kartsız kontroller: `axdrop.exe --check <klasör>` 217/217. Paket:
+  alınmaz. Kayıtlı ağ = dosya + `HKLM\SOFTWARE\Microsoft\WlanSvc\Interfaces`
+  kayıtları (`ProfileList`); yalnız dosya kopyalamak YETMİYOR (14 Aralık'ta
+  görüldü). İkisi aynı adla taşınır (`SavedNetworks.cs`, `wifi-networks.ps1`);
+  aynı yöntemle sistemdeki 29 kayıt geri getirildi, Windows hepsini listeliyor
+  (okul girişiyle bağlanmak henüz denenmedi).
+* Kartsız kontroller: `axdrop.exe --check <klasör>` 220/220. Paket:
   `%USERPROFILE%\axdrop-dist\AXDrop` (`install.cmd`; `-DryRun` denendi).
 * Gerçek kartta denenmemiş olanlar: yeni keşif yaması, hızlı geri verme, ağların
   taşınması, hizmetin kendisi.
