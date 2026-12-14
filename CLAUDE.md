@@ -61,8 +61,10 @@ programımızla sürüp iPhone ile AirDrop yapmak; hedef: Wi-Fi kopmadan. Ayrın
 * Yazı ve bağlantı (14 Aralık): gelen her şey yazıysa (.txt) ya da bağlantıysa
   (.url) panoya kendiliğinden kopyalanıyor (`TableModel.Copy`,
   `Words.TextToPaste`); dosya da İndirilenler'de kalıyor. `--check` 236/236,
-  `airdrop/tests` 86/86. iPhone'un düz yazıyı hangi biçimde gönderdiği gerçek
-  telefonla henüz görülmedi (`engine.log` "ask from" satırı gösterir).
+  `airdrop/tests` 86/86. Gerçek telefonla denendi: iPhone düz yazıyı `.txt`
+  dosyası (`public.plain-text`, /Upload) olarak gönderiyor, kopyalama çalıştı
+  (kullanıcı onayladı; kaydedildi -> ağa katıldı ~9 sn). Bağlantı (internet
+  sayfası) telefonla denenmedi.
 * Yurt ağında dış adrese ping güvenilir ölçü değil (bir kez 15/15 cevapsızken
   web çalışıyordu).
 
