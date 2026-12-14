@@ -178,7 +178,7 @@ static BOOL g_dry;
 static HANDLE g_device = INVALID_HANDLE_VALUE;
 static BOOL g_io_failed;
 
-static BOOL EnableLockMemory(void)
+static BOOL EnablePrivilege(const WCHAR *name)
 {
     HANDLE token;
     TOKEN_PRIVILEGES privileges;
@@ -190,12 +190,44 @@ static BOOL EnableLockMemory(void)
     }
     privileges.PrivilegeCount = 1;
     privileges.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
-    ok = LookupPrivilegeValueW(NULL, L"SeLockMemoryPrivilege",
-                               &privileges.Privileges[0].Luid) &&
+    ok = LookupPrivilegeValueW(NULL, name, &privileges.Privileges[0].Luid) &&
          AdjustTokenPrivileges(token, FALSE, &privileges, 0, NULL, NULL) &&
          GetLastError() == ERROR_SUCCESS;
     CloseHandle(token);
     return ok;
+}
+
+/* A PC that has been up for a day often has no 2 MiB run of free memory left.
+ * Windows can then be told to drop its caches, which frees enough pages for one
+ * to form; nothing is lost, the caches fill again as they are used. This is
+ * what Sysinternals RAMMap's "Empty" menu does (NtSetSystemInformation,
+ * SystemMemoryListInformation). The gentle step is tried first: the standby
+ * list only, then the programs' working sets and unwritten pages as well. */
+static void MakeRoom(BOOL everything)
+{
+    typedef LONG(WINAPI *SET_INFORMATION)(int, PVOID, ULONG);
+    /* empty working sets, write the modified list, drop the standby list */
+    static const int commands[] = { 2, 3, 4 };
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    SET_INFORMATION set = ntdll == NULL ? NULL :
+        (SET_INFORMATION)(void *)GetProcAddress(ntdll,
+                                                "NtSetSystemInformation");
+    int i;
+
+    if (set == NULL || !EnablePrivilege(L"SeProfileSingleProcessPrivilege")) {
+        return;
+    }
+    printf("Bos bellek yok: Windows'un onbellegi bosaltiliyor%s\n",
+           everything ? " (tumu)" : "");
+    for (i = everything ? 0 : 2; i < (int)ARRAYSIZE(commands); i++) {
+        int command = commands[i];
+        LONG status = set(80, &command, sizeof(command));
+
+        if (status < 0) {
+            printf("  onbellek bosaltilamadi: 0x%08lx\n",
+                   (unsigned long)status);
+        }
+    }
 }
 
 /* Locked 2 MiB blocks with known physical addresses (see memtest.c). */
@@ -219,7 +251,7 @@ static BOOL AllocateBlocks(void)
         }
         return TRUE;
     }
-    if (!EnableLockMemory()) {
+    if (!EnablePrivilege(L"SeLockMemoryPrivilege")) {
         printf("Bellek kilitleme hakki yok.\n");
         return FALSE;
     }
@@ -235,6 +267,11 @@ static BOOL AllocateBlocks(void)
             g_frame_count += count;
         }
         if (g_frame_count < BLOCK_COUNT) {
+            if (b == 20) {
+                MakeRoom(FALSE);
+            } else if (b % 200 == 40) {
+                MakeRoom(TRUE);
+            }
             if (b % 50 == 49) {
                 printf("Bos bellek blogu bekleniyor (%d sn)\n", (b + 1) / 10);
             }

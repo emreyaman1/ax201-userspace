@@ -102,7 +102,9 @@ hemen günlük kullanım sağlar) ya da önce WPA2 (ev ağlarının çoğu için
 
 ## Tuzaklar
 
-* Hata 1450 (boş 2 MB bellek bloğu yok): bilgisayarı gerçekten "Yeniden başlat".
+* Hata 1450 (boş 2 MB bellek bloğu yok, ~1 gün açık kalınca): `fwboot` Windows'un
+  önbelleğini boşaltıp yeniden dener (14 Aralık'ta yeniden başlatmadan tuttu).
+  Yine olmazsa bilgisayarı gerçekten "Yeniden başlat".
 * `python` PATH'te olmayabilir:
   `%LOCALAPPDATA%\Programs\Python\Python313\python.exe`. `python -I` komşu
   modülleri bulamaz.

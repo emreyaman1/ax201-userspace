@@ -72,6 +72,7 @@ Referans: OpenBSD `iwx` (yükleyici bundan uyarlandı; dosya başında atıf var
 
 Öğrenilenler:
 - 2 MB blok bulunamayabiliyor (hata 1450, ~24 saatlik açık kalmada art arda). Çözüm: yalnız 1 blok kullanmak, alım tamponlarını 4 KB sayfalardan yapmak, belleği sürücü kurulumundan **önce** alıp tutmak.
+- 14 Aralık 2026: ~24 saat açık kalmış bilgisayarda 60 sn boyunca blok bulunamadı. Çalışma kümeleri, değiştirilmiş liste ve bekleme listesi boşaltılınca (`NtSetSystemInformation`, RAMMap'in yaptığı) hemen bulundu; yalnız bekleme listesini boşaltmak yetmedi. Yeniden başlatmaya gerek kalmadı (`MakeRoom`, `src/fwboot.c`).
 - Hızlı Başlangıç ile "Kapat" gerçek yeniden başlatma değil (Kernel-Boot olay 27, tür 0x1).
 
 Sıradaki: PHY/MAC bağlamı komutlarıyla monitor (sniffer) modda kare almak.

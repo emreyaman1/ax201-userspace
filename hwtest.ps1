@@ -88,6 +88,7 @@ if ($Borrow) {
     Write-Host ' 4. Kart Windows''a geri verilir, internetin kac saniye yok oldugu olculur.'
     Write-Host '    (Internet sinamasi: Windows''un kendi deneme adresi msftconnecttest.com.)'
     Write-Host ' Bir sorun olursa en gec 20 dakikada kendiliginden geri verilir. Pencereyi KAPATMAYIN.'
+    Write-Host ' Bos bellek bulunamazsa Windows''un onbellegi bosaltilir (kisa bir yavaslama).'
     Write-Host ' Devam eden indirme, goruntulu gorusme gibi isleriniz varsa bitirin.'
 } else {
     Write-Host 'GERCEK CIHAZ DENEMESI. Sunlari yapar:'
