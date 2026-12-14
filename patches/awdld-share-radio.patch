@@ -2,13 +2,80 @@ OWL's daemon (the AWDL side), changed for ax201-userspace: share the radio with
 a Wi-Fi station on another channel. In the availability windows in which no
 peer is on our channel, the radio program is told so (channel 0), so that the
 station can use that time. Applied by build-awdld.ps1 to upstream/owl of
-winawdl. Licensed, like OWL, under the GNU GPL version 3 or later.
+winawdl. Second change: group messages are sent when a peer is listening,
+with an acknowledged copy to each, so that senders list us at once. Licensed, like OWL, under the GNU GPL version 3 or later.
 
 diff --git a/daemon/core.c b/daemon/core.c
-index 8b17ede..0d98b24 100644
+index 8b17ede..ebd83cc 100644
 --- a/daemon/core.c
 +++ b/daemon/core.c
-@@ -276,12 +276,41 @@ void awdl_send_multicast(struct ev_loop *loop, ev_timer *timer, int revents) {
+@@ -243,6 +243,47 @@ void awdl_send_unicast(struct ev_loop *loop, ev_timer *timer, int revents) {
+ 	}
+ }
+ 
++/*
++ * Group messages (mDNS above all) are not acknowledged, and OWL sends each
++ * once, in windows 0 and 10. A peer that is also on a Wi-Fi network is often on
++ * another channel just then: an iPhone took 26 s to list us. So one goes when a
++ * peer is on our channel (in those two windows when no peer is known), and each
++ * such peer also gets a copy addressed to itself, which it acknowledges.
++ */
++static int awdl_peers_listening(struct awdl_state *state, uint64_t now, int *known) {
++	int listening = 0;
++	struct awdl_peer *peer;
++	awdl_peers_it_t it = awdl_peers_it_new(state->peers.peers);
++
++	*known = 0;
++	while (awdl_peers_it_next(it, &peer) == PEERS_OK) {
++		if (!peer->is_valid)
++			continue;
++		(*known)++;
++		listening += awdl_same_channel_as_peer(state, now, peer);
++	}
++	awdl_peers_it_free(it);
++	return listening;
++}
++
++static void awdl_send_copies(struct daemon_state *state, const struct buf *frame, uint64_t now) {
++	struct awdl_peer *peer;
++	awdl_peers_it_t it = awdl_peers_it_new(state->awdl_state.peers.peers);
++
++	while (awdl_peers_it_next(it, &peer) == PEERS_OK) {
++		struct buf *copy;
++		if (!peer->is_valid || !awdl_same_channel_as_peer(&state->awdl_state, now, peer))
++			continue;
++		copy = buf_new_owned(buf_len(frame));
++		write_bytes(copy, 0, buf_data(frame), buf_len(frame));
++		write_ether_addr(copy, ETHER_DST_OFFSET, &peer->addr);
++		awdl_send_data(copy, &state->io, &state->awdl_state, &state->ieee80211_state);
++		buf_free(copy);
++		state->awdl_state.stats.tx_data_unicast++;
++	}
++	awdl_peers_it_free(it);
++}
++
+ void awdl_send_multicast(struct ev_loop *loop, ev_timer *timer, int revents) {
+ 	(void) revents;
+ 	struct daemon_state *state = timer->data;
+@@ -251,10 +292,16 @@ void awdl_send_multicast(struct ev_loop *loop, ev_timer *timer, int revents) {
+ 	double in = 0;
+ 
+ 	if (!circular_buf_empty(state->tx_queue_multicast)) { /* we have something to send */
++		int known, listening = awdl_peers_listening(awdl_state, now, &known);
++		/* A full queue is emptied anyway: it would hold back everything else. */
++		int due = listening || (awdl_is_multicast_eaw(awdl_state, now) &&
++		                        (!known || circular_buf_full(state->tx_queue_multicast)));
++
+ 		in = awdl_can_send_in(awdl_state, now, AWDL_MULTICAST_GUARD_TU);
+-		if (awdl_is_multicast_eaw(awdl_state, now) && (in == 0)) { /* we can send now */
++		if (due && (in == 0)) { /* we can send now */
+ 			void *next;
+ 			circular_buf_get(state->tx_queue_multicast, &next, 0);
++			awdl_send_copies(state, (struct buf *) next, now); /* before sending strips it */
+ 			awdl_send_data((struct buf *) next, &state->io, &state->awdl_state, &state->ieee80211_state);
+ 			buf_free(next);
+ 			state->awdl_state.stats.tx_data_multicast++;
+@@ -276,12 +323,41 @@ void awdl_send_multicast(struct ev_loop *loop, ev_timer *timer, int revents) {
  	}
  }
  
@@ -51,7 +118,7 @@ index 8b17ede..0d98b24 100644
  	struct daemon_state *state = timer->data;
  	struct awdl_state *awdl_state = &state->awdl_state;
  
-@@ -292,17 +321,26 @@ void awdl_switch_channel(struct ev_loop *loop, ev_timer *timer, int revents) {
+@@ -292,17 +368,26 @@ void awdl_switch_channel(struct ev_loop *loop, ev_timer *timer, int revents) {
  	chan_new = awdl_state->channel.sequence[slot];
  	chan_num_new = awdl_chan_num(awdl_state->channel.sequence[slot], awdl_state->channel.enc);
  

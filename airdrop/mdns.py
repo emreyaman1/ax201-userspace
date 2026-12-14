@@ -24,6 +24,9 @@ TTL_HOST = 120
 # AWDL drops multicast sent outside the right slot, so one announcement is
 # not enough for a sender to notice us.
 ANNOUNCE_PERIOD_S = 2.0
+# A sender is usually already looking when we start: announce often at first.
+EARLY_PERIOD_S = 0.3
+EARLY_S = 20.0
 # Senders repeat a query several times within a few milliseconds.
 MIN_REPLY_GAP_S = 0.1
 POINTER_MASK = 0xC0
@@ -336,9 +339,12 @@ class Announcer:
     def _run(self):
         announcement = self.service.response()
         last_sent = 0.0
+        early_until = time.monotonic() + EARLY_S
         while not self.stopping.is_set():
+            period = EARLY_PERIOD_S if time.monotonic() < early_until else ANNOUNCE_PERIOD_S
+            self.sock.settimeout(period)
             asked = self._asked()
             since = time.monotonic() - last_sent
-            if (asked and since >= MIN_REPLY_GAP_S) or since >= ANNOUNCE_PERIOD_S:
+            if (asked and since >= MIN_REPLY_GAP_S) or since >= period:
                 self._send(announcement)
                 last_sent = time.monotonic()
