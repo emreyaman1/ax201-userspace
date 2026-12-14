@@ -219,3 +219,18 @@ Eksik: bu koşuda aktarımdan **önceki** internet sınaması başarısız oldu 
 4. Kare gönderme + ACK.
 5. winawdl'nin AWDL/AirDrop katmanını bağlamak (lisans notu: GPL parçalar).
 6. GitHub'da paylaşım.
+
+
+## 14 Aralık 2026: kartı yalnız aktarımda ödünç alma (`hwtest.ps1 -Borrow`)
+
+Gerçek kartta ilk deneme başarılı: Windows ağdayken iPhone AirDrop ekranını açtı (Bluetooth, -43 dBm), kart alındı, 2,1 MB fotoğraf alındı, kart geri verildi, Wi-Fi kendiliğinden bağlandı.
+
+| Adım | Süre |
+| --- | --- |
+| iPhone duyuldu → AirDrop alıcısı hazır | 4,7 sn |
+| hazır → aktarım başladı | 25,9 sn |
+| aktarım | 7,2 sn |
+| fotoğraf alındı → internet geri (`restore.ps1` + yeniden bağlanma) | yaklaşık 35 sn |
+| **internetin kesik kaldığı toplam süre** | **73 sn** |
+
+Kısaltılabilecekler (ölçülmedi): telefon mDNS sorusunu hazır olduktan 1 sn sonra gönderdi ama `/Discover` bağlantısını 24 sn sonra açtı; neden bakılmalı. Geri vermede sürücü paketini silmek yerine uygulamanın `GiveBack` yolu kullanılmalı.

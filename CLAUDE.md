@@ -26,7 +26,7 @@ programımızla sürüp iPhone ile AirDrop yapmak; hedef: Wi-Fi kopmadan. Ayrın
   Bayraklar artık `%USERPROFILE%\axprobe-flags`.
 * `hwtest.ps1`: `-ConnectOnly`, `-RealMac`, `-LoginPause`, `-NoSplit`, `-Borrow`
   (kart Windows'ta kalır, yalnız AirDrop aktarımında ödünç alınır; her ağda, şifresiz;
-  internet o sırada kesilir, süresi henüz ölçülmedi). Radyo
+  internet o sırada kesilir: 14 Aralık ölçümü 73 sn, araştırma notlarında). Radyo
   programı `@stuck`/`@crash` ofsetini yazar (`axprobe-build\fwboot.map`).
 
 ### Devam notu (11 Aralık akşamı, kullanım limiti bitince)
