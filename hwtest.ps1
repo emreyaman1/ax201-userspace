@@ -111,6 +111,10 @@ if ($Borrow) {
     Write-Host ' kendiliginden geri verilir. Pencereyi KAPATMAYIN. Acik islerinizi kaydedin.'
 }
 Write-Host " Bluetooth su an: $(Get-Bluetooth)"
+# -Borrow hears the phone over Bluetooth: without it the wait would be for nothing.
+while ($Borrow -and (Get-Bluetooth) -eq 'Off') {
+    if ((Read-Host ' Bluetooth KAPALI. Acin (Windows tusu + A), sonra Enter (vazgecmek icin H)') -in 'H', 'h') { return }
+}
 # A cable or a VPN would carry the internet tests instead of the card.
 $wifi = Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.PnPDeviceID -like "$hardware*" }
 $others = @(Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue |
