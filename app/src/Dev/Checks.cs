@@ -1006,11 +1006,12 @@ public static class Checks
         Run(60);
         Expect(card.Now == CardHolder.Axdrop, "a transfer under way keeps the card");
         var stoppedFirst = false;
-        card.OnGiveBack = () => stoppedFirst = programs.Awdls[^1].Stopped && programs.Radios[0].Stopped;
+        card.OnGiveBack = () => stoppedFirst = programs.Awdls[^1].Stopped && !programs.Radios[0].Stopped;
         wanted = wanted with { Busy = false, Done = 1 };
         Hears(-45);
         Run(4);
-        Expect(card.Now == CardHolder.Wifi && stoppedFirst, "the file is in: the programs are stopped and the card is given back");
+        Expect(card.Now == CardHolder.Wifi && stoppedFirst && programs.Radios.Count == 1,
+               "the file is in: AirDrop is stopped, the radio program lets the card go and stays");
         Hears(-45);
         Run(3);
         Hears(-45);
@@ -1051,8 +1052,13 @@ public static class Checks
         Ready();
         Run(60);
         Expect(card.Now == CardHolder.Axdrop, "asked to send: the card is borrowed and waits for a phone to be picked");
+        programs.Awdls[^1].OnStop = null;
+        var radios = programs.Radios.Count;
         Run(35);
         Expect(card.Now == CardHolder.Wifi, "nobody picked: it goes back");
+        Run(2);
+        Expect(programs.Radios.Count == radios + 1 && programs.Radios[radios - 1].Stopped,
+               "a radio program that does not let the card go is ended and started again");
 
         // Nothing without the window, which is what receives.
         appRuns = false;
@@ -1114,6 +1120,10 @@ public static class Checks
         var status = Path.Combine(folder, LinkStatus.FileName);
         var wantedPath = Path.Combine(folder, "link.json");
         File.Delete(status);
+        File.Delete(wantedPath);
+        Expect(LinkWanted.TryRead(wantedPath) is { On: false }, "no request yet: nothing is wanted");
+        using (new FileStream(wantedPath, FileMode.Create, FileAccess.Write, FileShare.None))
+            Expect(LinkWanted.TryRead(wantedPath) is null, "a request being written is not taken for a refusal");
         File.Delete(wantedPath);
         var now = DateTime.UtcNow;
         var started = 0;

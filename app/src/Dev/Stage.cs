@@ -143,10 +143,16 @@ public sealed class ScriptedProgram : ILineProgram
         foreach (var line in lines) _says.Enqueue(line);
     }
 
+    /// <summary>Said with the reading after the next one.</summary>
+    public List<string> Later { get; } = [];
+    public Action? OnStop { get; set; }
+
     public IReadOnlyList<string> Take()
     {
         var lines = _says.ToList();
         _says.Clear();
+        Says([.. Later]);
+        Later.Clear();
         if (Alive && Running) lines.Add("@alive");
         return lines;
     }
@@ -159,6 +165,7 @@ public sealed class ScriptedProgram : ILineProgram
 
     public void Stop(TimeSpan patience)
     {
+        OnStop?.Invoke();
         Stopped = true;
         Running = false;
     }
@@ -206,6 +213,16 @@ public sealed class ScriptedPrograms : IPrograms, IBorrowPrograms
     public ILineProgram StartAwdl()
     {
         var awdl = new ScriptedProgram();
+        // As fwboot --stay does: once AirDrop has left it lets the card go, and holds the memory again after.
+        if (Radios.Count > 0)
+        {
+            var radio = Radios[^1];
+            awdl.OnStop = () =>
+            {
+                radio.Says("RADIO_RELEASED");
+                radio.Later.Add("MEMORY_READY");
+            };
+        }
         Awdls.Add(awdl);
         return awdl;
     }

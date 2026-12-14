@@ -18,7 +18,8 @@ public interface IBorrowPrograms
 /// by us, so every kind of network works; the internet is away while the card is ours.</summary>
 public sealed partial class BorrowService
 {
-    public static readonly TimeSpan MemoryWait = TimeSpan.FromSeconds(90), ReadyWait = TimeSpan.FromSeconds(60),
+    // The radio program gives up on memory by itself; ending it sooner only loses what it gathered.
+    public static readonly TimeSpan MemoryWait = TimeSpan.FromMinutes(10), ReadyWait = TimeSpan.FromSeconds(60),
         AfterDone = TimeSpan.FromMilliseconds(700), PhoneGone = TimeSpan.FromSeconds(20),
         NothingHappens = TimeSpan.FromSeconds(90), Longest = TimeSpan.FromMinutes(10),
         AppSilence = TimeSpan.FromSeconds(20), Cooldown = TimeSpan.FromMinutes(2),
@@ -249,9 +250,12 @@ public sealed partial class BorrowService
     {
         _report(Status(LinkStates.Releasing));
         var started = _now();
+        var served = _awdl is not null;
         StopAwdl();
-        StopRadio();    // it ends by itself once the AWDL daemon has gone
-        _log($"the programs stopped in {(_now() - started).TotalSeconds:0.0} s");
+        // Once its client has gone it lets the card go and keeps its memory for next time.
+        if (served && Released()) (_memory, _ready) = (false, false);
+        else StopRadio();
+        _log($"the programs let the card go in {(_now() - started).TotalSeconds:0.0} s");
         if (!_used) _closerUntil = _now() + Cooldown;
         _lingering = true;
         if (GiveBack()) Enter(Step.Idle);
@@ -260,6 +264,18 @@ public sealed partial class BorrowService
             _report(Status(LinkStates.WifiLeftOff));
             Wait(ShortRetry, "wifi-left-off");
         }
+    }
+
+    private bool Released()
+    {
+        if (_radio is null) return false;
+        for (var waited = 0; waited < 3000; waited += 20)
+        {
+            if (_radio.Take().Contains("RADIO_RELEASED")) return true;
+            if (!_radio.Running) return false;
+            Thread.Sleep(20);
+        }
+        return false;
     }
 
     /// <summary>Something went wrong: the card goes back and another try comes later.</summary>
@@ -343,6 +359,7 @@ public sealed partial class BorrowService
 
     private void Enter(Step step)
     {
+        if (step == Step.Armed) _reason = "";
         _step = step;
         _since = _now();
     }

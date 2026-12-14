@@ -17,15 +17,22 @@ public sealed record LinkWanted(bool On, int Retry = 0, bool Busy = false, int D
     public static string DefaultPath => Path.Combine(Folder, "link.json");
 
     /// <summary>Off while there is no file, or none that reads: the card is taken only when asked.</summary>
-    public static LinkWanted Read(string path)
+    public static LinkWanted Read(string path) => TryRead(path) ?? new LinkWanted(false);
+
+    /// <summary>Null when there is a file that cannot be read just now.</summary>
+    public static LinkWanted? TryRead(string path)
     {
         try
         {
             return JsonSerializer.Deserialize<LinkWanted>(File.ReadAllText(path), JsonSerializerOptions.Web) ?? new LinkWanted(false);
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
         {
             return new LinkWanted(false);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return null;
         }
     }
 

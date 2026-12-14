@@ -1141,6 +1141,26 @@ static HANDLE OpenProbe(int attempts)
 
 #include "linkmode.h"
 
+/* --stay: until the card has been given back to its own driver, so that the
+ * next wait is for a new borrowing. FALSE when asked to stop meanwhile. */
+static BOOL WaitForNoProbe(void)
+{
+    WCHAR list[1024];
+
+    while (!g_stop) {
+        list[0] = L'\0';
+        if (CM_Get_Device_Interface_ListW(
+                (LPGUID)&GUID_DEVINTERFACE_AXPROBE, NULL, list,
+                ARRAYSIZE(list),
+                CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS ||
+            list[0] == L'\0') {
+            return TRUE;
+        }
+        Sleep(100);
+    }
+    return FALSE;
+}
+
 static int Fail(const char *why)
 {
     printf("%s\nSONUC: BASARISIZ\n", why);
@@ -1189,7 +1209,7 @@ int main(int argc, char **argv)
     ULONG raw_rev, rf_id, hw_rev;
     BOOL measured;
     BOOL memory_only;
-    BOOL serve = FALSE, service = FALSE, station = FALSE;
+    BOOL serve = FALSE, service = FALSE, station = FALSE, stay = FALSE;
     int serve_channel = 6, serve_seconds = 0, install_from = 0;
     int service_wait = 180;    /* seconds --service waits for the driver */
     const char *station_ssid = "";
@@ -1280,6 +1300,9 @@ int main(int argc, char **argv)
         if (argc > 4) {
             service_wait = atoi(argv[4]);
         }
+        /* --stay: one borrowing after another with the same memory, which is
+         * much easier to keep than to get again. */
+        stay = argc > 5 && strcmp(argv[5], "--stay") == 0;
         SetConsoleCtrlHandler(OnBreak, TRUE);
     }
     if (install_from > 0) {
@@ -1293,53 +1316,69 @@ int main(int argc, char **argv)
          * the driver. It is waited for, three minutes unless told. */
         printf("MEMORY_READY\n");
     }
-    g_device = OpenProbe(service ? service_wait * 10 : 100);
-    if (g_device == INVALID_HANDLE_VALUE) {
-        printf("Windows hatasi %lu\n", GetLastError());
-        FreeBlocks();
-        return Fail("Surucu acilamadi.");
-    }
-    raw_rev = Rd(AXPROBE_CSR_HW_REV);
-    rf_id = Rd(AXPROBE_CSR_HW_RF_ID);
-    /* The step moves into bits 2-3, as the OpenBSD driver does. */
-    hw_rev = (raw_rev & 0xfff0) | ((((raw_rev << 2) & 0xc) >> 2) << 2);
-    printf("HW_REV 0x%08lx -> 0x%03lx, RF_ID 0x%08lx\n", raw_rev, hw_rev,
-           rf_id);
-    if (g_io_failed || hw_rev != HW_REV_TYPE_QUZ ||
-        ((rf_id >> 12) & 0xfff) != RF_TYPE_HR2) {
+    for (;;) {
+        g_device = OpenProbe(service ? service_wait * 10 : 100);
+        if (g_device == INVALID_HANDLE_VALUE) {
+            printf("Windows hatasi %lu\n", GetLastError());
+            FreeBlocks();
+            return Fail("Surucu acilamadi.");
+        }
+        raw_rev = Rd(AXPROBE_CSR_HW_REV);
+        rf_id = Rd(AXPROBE_CSR_HW_RF_ID);
+        /* The step moves into bits 2-3, as the OpenBSD driver does. */
+        hw_rev = (raw_rev & 0xfff0) | ((((raw_rev << 2) & 0xc) >> 2) << 2);
+        printf("HW_REV 0x%08lx -> 0x%03lx, RF_ID 0x%08lx\n", raw_rev, hw_rev,
+               rf_id);
+        if (g_io_failed || hw_rev != HW_REV_TYPE_QUZ ||
+            ((rf_id >> 12) & 0xfff) != RF_TYPE_HR2) {
+            CloseHandle(g_device);
+            FreeBlocks();
+            return Fail("Beklenen kart degil, hicbir sey yazilmadi.");
+        }
+        ((CONTEXT_INFO *)boot.context.view)->mac_id = (USHORT)raw_rev;
+        printf("RF kapatma anahtari: %s\n",
+               (Rd(AXPROBE_CSR_GP_CNTRL) & GP_HW_RF_KILL_SW) ? "acik (radyo serbest)"
+                                                             : "KAPALI");
+
+        SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
+        if (station) {
+            measured = StationExperiment(&fw, &boot, hw_rev, raw_rev, station_ssid,
+                                         serve_channel);
+        } else if (serve) {
+            BOOL stopped_ok;
+            ULONG stopped = 0;
+            DWORD got = 0;
+
+            measured = ServeRadio(&fw, &boot, hw_rev, raw_rev, serve_channel,
+                                  serve_seconds);
+            stopped_ok = DeviceIoControl(g_device, IOCTL_AXPROBE_STOP, NULL, 0,
+                                         &stopped, sizeof(stopped), &got, NULL);
+            printf("DMA durdu: %s\n",
+                   stopped_ok && stopped ? "evet" : "onay gelmedi, sifirlandi");
+        } else {
+            measured = AckStudy(&fw, &boot, hw_rev, raw_rev);
+        }
+
+        /* Closing the handle stops the chip once more, whatever happened. */
         CloseHandle(g_device);
-        FreeBlocks();
-        return Fail("Beklenen kart degil, hicbir sey yazilmadi.");
+        g_device = INVALID_HANDLE_VALUE;
+        SetThreadExecutionState(ES_CONTINUOUS);
+        if (!stay || !measured || g_stop) {
+            break;
+        }
+        printf("RADIO_RELEASED\n");
+        if (!WaitForNoProbe()) {
+            break;
+        }
+        /* The next borrowing starts as the first did. */
+        g_io_failed = FALSE;
+        g_announced = FALSE;
+        g_forwarded = g_filtered = g_sent_by_client = g_refused = 0;
+        memcpy(g_own_address, "\x02\x00\x00\x00\x00\x01", 6);
+        printf("MEMORY_READY\n");
     }
-    ((CONTEXT_INFO *)boot.context.view)->mac_id = (USHORT)raw_rev;
-    printf("RF kapatma anahtari: %s\n",
-           (Rd(AXPROBE_CSR_GP_CNTRL) & GP_HW_RF_KILL_SW) ? "acik (radyo serbest)"
-                                                         : "KAPALI");
-
-    SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
-    if (station) {
-        measured = StationExperiment(&fw, &boot, hw_rev, raw_rev, station_ssid,
-                                     serve_channel);
-    } else if (serve) {
-        BOOL stopped_ok;
-        ULONG stopped = 0;
-        DWORD got = 0;
-
-        measured = ServeRadio(&fw, &boot, hw_rev, raw_rev, serve_channel,
-                              serve_seconds);
-        stopped_ok = DeviceIoControl(g_device, IOCTL_AXPROBE_STOP, NULL, 0,
-                                     &stopped, sizeof(stopped), &got, NULL);
-        printf("DMA durdu: %s\n",
-               stopped_ok && stopped ? "evet" : "onay gelmedi, sifirlandi");
-    } else {
-        measured = AckStudy(&fw, &boot, hw_rev, raw_rev);
-    }
-
-    /* Closing the handle stops the chip once more, whatever happened above. */
-    CloseHandle(g_device);
     Sleep(500);
     FreeBlocks();
-    SetThreadExecutionState(ES_CONTINUOUS);
 
     printf("SONUC: %s\n", measured ? "BASARILI" : "BASARISIZ");
     return measured ? 0 : 1;

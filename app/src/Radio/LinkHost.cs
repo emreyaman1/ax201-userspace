@@ -138,7 +138,7 @@ public sealed class LinkPrograms(string root, string logs, Action<IntPtr> adopt)
     private const string HoldFor = "2000000";
 
     public ILineProgram StartRadio() => LineProgram.Start(
-        LinkProgram(root), [RadioSupervisor.Firmware(root), "--service", RadioSupervisor.Channel, HoldFor],
+        LinkProgram(root), [RadioSupervisor.Firmware(root), "--service", RadioSupervisor.Channel, HoldFor, "--stay"],
         Path.Combine(logs, "radio.log"), takesInput: false, adopt);
 
     public static string LinkProgram(string root) => Path.Combine(root, "radio", "fwboot.exe");
@@ -196,13 +196,16 @@ public static class LinkHost
         WindowsCard.StartWifiService();
         var programs = new LinkPrograms(root, logs, handle => RadioSupervisor.AssignToJob(job, handle));
         var wanted = LinkWanted.DefaultPath;
+        // The window rewrites it every few seconds: a read that collides keeps what was read before.
+        var last = new LinkWanted(false);
+        LinkWanted Wanted() => last = LinkWanted.TryRead(wanted) ?? last;
         // One tidying at a time, beside the service: it is slow and nothing waits for it.
         var tidying = Task.CompletedTask;
         void Tidy()
         {
             if (tidying.IsCompleted) tidying = Task.Run(WindowsCard.Tidy);
         }
-        BorrowService Make() => new(programs, card, WifiCard.PackageInf(root), () => LinkWanted.Read(wanted),
+        BorrowService Make() => new(programs, card, WifiCard.PackageInf(root), Wanted,
                                     status => status.Write(StatusPath), Log, tidy: Tidy);
         var service = Make();
         Log("the service started");

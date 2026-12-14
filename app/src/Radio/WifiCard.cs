@@ -171,22 +171,28 @@ public sealed class WindowsCard : ICard
         if (!UpdateDriverForPlugAndPlayDevicesW(IntPtr.Zero, WifiCard.HardwareId, inf, force, out var reboot))
             throw new CardException($"Windows would not give the Wi-Fi card to axdrop's driver (error 0x{Marshal.GetLastWin32Error():X8}).");
         if (reboot) throw new CardException("Windows wants a restart before the card works with axdrop's driver.");
+        // The Wi-Fi service has nothing to do until the card is back, and takes a while to stop:
+        // stopped now, beside the transfer, it costs nothing then.
+        _stopping = Task.Run(() => Run("net.exe", "stop", "wlansvc", "/y"));
         Say($"took the card in {clock.ElapsedMilliseconds} ms");
     }
+
+    private Task? _stopping;
 
     public void GiveBack()
     {
         var clock = Stopwatch.StartNew();
         // The Wi-Fi service is down while the card moves: it reads its records when it starts,
         // and then finds the new adapter with its networks already there.
-        Run("net.exe", "stop", "wlansvc", "/y");
-        var stopped = clock.ElapsedMilliseconds;
+        _stopping?.Wait();
+        _stopping = null;
         long switched = 0, carried = 0;
         string? adapter = null;
         try
         {
             if (!SwitchBack()) RemovePackages();
             switched = clock.ElapsedMilliseconds;
+            Run("net.exe", "stop", "wlansvc", "/y");    // at once when it is stopped already
             // Wi-Fi is back whatever happens to the saved networks: a failure there is only written down.
             try
             {
@@ -205,7 +211,7 @@ public sealed class WindowsCard : ICard
             if (Run("net.exe", "start", "wlansvc") != 0) Say("the Wi-Fi service did not start again");
         }
         var joined = adapter is not null && Rejoin(adapter);
-        Say($"gave back: service stopped {stopped}, card {switched}, networks {carried}, "
+        Say($"gave back: card {switched}, networks {carried}, "
             + $"{(joined ? "joining" : "not joining")} {clock.ElapsedMilliseconds} ms");
     }
 

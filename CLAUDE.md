@@ -19,16 +19,25 @@ programımızla sürüp iPhone ile AirDrop yapmak; hedef: Wi-Fi kopmadan. Ayrın
   görüldü). İkisi aynı adla taşınır (`SavedNetworks.cs`, `wifi-networks.ps1`);
   aynı yöntemle sistemdeki 29 kayıt geri getirildi, Windows hepsini listeliyor
   (okul girişiyle bağlanmak henüz denenmedi).
-* Kartsız kontroller: `axdrop.exe --check <klasör>` 227/227. Paket:
+* Kartsız kontroller: `axdrop.exe --check <klasör>` 230/230. Paket:
   `%USERPROFILE%\axdrop-dist\AXDrop` (`install.cmd`; `-DryRun` denendi).
 * Kurulu program gerçek kartta: bilgisayar telefonda ~7 sn'de göründü (önce 26);
   internet kesintisi 1. aktarım ~50 sn, 2. aktarım ~31 sn; aktarımdan sonra
   geri gelmesi 11-13 sn (en büyük sabit pay). 29 kayıtlı ağ iki geçişte de
   korundu.
-* Artıklar ve hız (14 Aralık gece, kartta henüz denenmedi): her geçiş 2 gizli
+* Artıklar ve hız (14 Aralık gece): her geçiş 2 gizli
   "Wi-Fi Direct" aygıtı + eski bağdaştırıcı kayıtları bırakıyordu; `Leftovers.cs`
   her geri vermeden sonra temizliyor. Geri verirken `wlansvc` baştan durduruluyor,
   önceki ağa hemen bağlanılıyor (`Wlan.cs`); adım süreleri `wifi.log`'da.
+  Kuruldu ve telefonsuz bir geçişle denendi: 85 gizli aygıt + 127 eski kayıt
+  silindi, sonraki geçişte 2 + 3; kart 2,4 sn'de alındı, 7,5 sn'de geri verildi,
+  29 ağ korundu, aynı ağa dönüldü. Bu denemede çıkan iki hata düzeltildi,
+  **henüz kurulmadı**: her geçişten sonra kartın belleği yeniden aranıyordu (~100
+  sn hazır değildi; artık `fwboot --stay` belleği elinde tutuyor) ve istek
+  dosyası okunurken çakışma "kapalı" sayılıyordu (`LinkWanted.TryRead`). Wi-Fi
+  hizmeti artık kart alınırken arka planda durduruluyor.
+* Yurt ağında dış adrese ping güvenilir ölçü değil (bir kez 15/15 cevapsızken
+  web çalışıyordu).
 
 ### Güncel (12 Aralık gecesi): donanım denemelerinin özeti
 
