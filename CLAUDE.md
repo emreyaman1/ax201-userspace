@@ -5,7 +5,21 @@ programımızla sürüp iPhone ile AirDrop yapmak; hedef: Wi-Fi kopmadan. Ayrın
 `docs/research-notes.tr.md` (her denemenin sonucu), `docs/wifi-client-plan.md`
 (aşamalar), `docs/app-plan.md` (uygulama), `README.md` / `README.tr.md`.
 
-## Durum (2026-12-11)
+## Durum (2026-12-14)
+
+### Uygulama artık "ödünç alma" ile çalışıyor (kurulum henüz yapılmadı)
+
+* Hizmet `app/src/Radio/BorrowService.cs`: kart Windows'ta kalır; yakındaki iPhone
+  AirDrop açınca (BLE, >= -70 dBm) ya da uygulamadan "iPhone'a gönder" denince
+  karta geçilir, aktarım bitince Intel sürücüsüne doğrudan dönülür. `LinkService`
+  (kendi Wi-Fi istemcimiz) üründe artık kullanılmıyor.
+* Uygulama açık değilse (10-20 sn'de bir yazdığı "buradayım" kesilirse) kart
+  alınmaz. Kayıtlı ağlar dosya olarak, aynı adla kopyalanır (okul girişi korunur;
+  gerçek sistemde doğrulanmadı).
+* Kartsız kontroller: `axdrop.exe --check <klasör>` 217/217. Paket:
+  `%USERPROFILE%\axdrop-dist\AXDrop` (`install.cmd`; `-DryRun` denendi).
+* Gerçek kartta denenmemiş olanlar: yeni keşif yaması, hızlı geri verme, ağların
+  taşınması, hizmetin kendisi.
 
 ### Güncel (12 Aralık gecesi): donanım denemelerinin özeti
 
