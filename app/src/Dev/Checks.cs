@@ -838,8 +838,8 @@ public static class Checks
         File.WriteAllText(Path.Combine(from, "{B}.xml"), "dorm");
         Directory.CreateDirectory(to);
         File.WriteAllText(Path.Combine(to, "{B}.xml"), "newer");
-        Expect(WifiCard.CopyProfiles(from, to) == 1 && File.ReadAllText(Path.Combine(to, "{A}.xml")) == "school"
-               && File.ReadAllText(Path.Combine(to, "{B}.xml")) == "newer" && WifiCard.CopyProfiles(from, to) == 0,
+        Expect(WindowsCard.CopyProfiles(from, to) == 1 && File.ReadAllText(Path.Combine(to, "{A}.xml")) == "school"
+               && File.ReadAllText(Path.Combine(to, "{B}.xml")) == "newer" && WindowsCard.CopyProfiles(from, to) == 0,
                "the networks the new adapter lacks are copied under their own names, once, and none is written over");
     }
 
