@@ -11,7 +11,11 @@
 #                  browser (a login page may appear), then test again
 #   -RealMac       join with the card's own hardware address (some networks
 #                  know only their devices)
-param([switch]$ConnectOnly, [switch]$NoSplit, [int]$OtherChannel = 11, [switch]$RealMac, [switch]$LoginPause)
+#   -Borrow        the other way round: Windows keeps the card and the network
+#                  (whatever kind it is) until an iPhone nearby opens AirDrop;
+#                  the card is then taken for that one transfer only and given
+#                  back. Measures how long the internet is away.
+param([switch]$ConnectOnly, [switch]$NoSplit, [int]$OtherChannel = 11, [switch]$RealMac, [switch]$LoginPause, [switch]$Borrow)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'    # a progress bar slows PS 5.1 downloads
 
@@ -19,7 +23,7 @@ $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
     ).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $admin) {
     Start-Process powershell.exe -Verb RunAs -ArgumentList `
-        "-NoProfile -NoExit -ExecutionPolicy Bypass -File `"$PSCommandPath`" $(if ($ConnectOnly) { '-ConnectOnly' }) $(if ($NoSplit) { '-NoSplit' }) $(if ($RealMac) { '-RealMac' }) $(if ($LoginPause) { '-LoginPause' }) -OtherChannel $OtherChannel"
+        "-NoProfile -NoExit -ExecutionPolicy Bypass -File `"$PSCommandPath`" $(if ($ConnectOnly) { '-ConnectOnly' }) $(if ($NoSplit) { '-NoSplit' }) $(if ($RealMac) { '-RealMac' }) $(if ($LoginPause) { '-LoginPause' }) $(if ($Borrow) { '-Borrow' }) -OtherChannel $OtherChannel"
     return
 }
 
@@ -39,7 +43,7 @@ $firmware = "$PSScriptRoot\firmware\iwlwifi-QuZ-a0-hr-b0-77.ucode"
 $python = Join-Path $env:LOCALAPPDATA 'Programs\Python\Python313\python.exe'
 if (-not (Test-Path $python)) { $python = (Get-Command python).Source }
 $received = Join-Path $env:USERPROFILE 'AirDropAlinan'
-$log = "$PSScriptRoot\sonuc-baglanti.txt"
+$log = "$PSScriptRoot\$(if ($Borrow) { 'sonuc-odunc.txt' } else { 'sonuc-baglanti.txt' })"
 
 foreach ($f in "$out\package\axprobe.dll", "$out\fwboot.exe", "$out\blewatch.exe", $awdld, $wintun, $firewall, $firmware,
     $signtool, $inf2cat, $devcon, "$PSScriptRoot\airdrop\engine.py") {
@@ -74,25 +78,38 @@ function Get-Bluetooth {
     return 'bilinmiyor'
 }
 
-Write-Host 'GERCEK CIHAZ DENEMESI. Sunlari yapar:'
-Write-Host ' 1. Gecici bir sertifika olusturup guvenilen listesine ekler, deneme surucusunu kurar.'
-Write-Host ' 2. Wi-Fi kartini bu bilgisayarin SU AN bagli oldugu aga KENDI kodumuzla baglar'
-Write-Host '    (acik ya da WPA2 ag; sifreli agda kayitli sifre yalnizca programin belleginde kalir;'
-Write-Host '    kullanici adi isteyen agda once eaplogin.exe ile giris kaydedilmis olmali).'
-Write-Host '    Gecici sanal ag kartlari (AXDrop, awdl0) ve iki guvenlik duvari kurali eklenir.'
-Write-Host ' 3. Interneti sinar: ping, DNS, bir web sayfasi ve speed.cloudflare.com adresinden'
-Write-Host '    8 MB hiz denemesi (veri saklanmaz; AirDrop sirasinda bir kez daha).'
-if (-not $ConnectOnly) {
-    Write-Host " 4. AirDrop alicisini baslatir: ONAY SORMAZ, gelen dosyayi su klasore koyar,"
-    Write-Host "    acmaz: $received . HAZIR yazinca iPhone'dan bir fotograf gonderin."
-    if (-not $NoSplit) {
-        Write-Host " 5. Sonra oburu: erisim noktasi AirDrop kanalinda degilse (ya da tersi) bir fotograf"
-        Write-Host '    daha istenir. Bluetooth acik olmali.'
+if ($Borrow) {
+    Write-Host 'GERCEK CIHAZ DENEMESI (odunc alma). Sunlari yapar:'
+    Write-Host ' 1. Gecici bir sertifika olusturup guvenilen listesine ekler, iki guvenlik duvari kurali ekler.'
+    Write-Host ' 2. Wi-Fi Windows''ta kalir, hicbir sifre istenmez. iPhone''da AirDrop listesi acilinca'
+    Write-Host '    Wi-Fi kartini KISA SURE kendi surucumuze alir: bu sirada INTERNET KESILIR.'
+    Write-Host " 3. AirDrop alicisini baslatir: ONAY SORMAZ, gelen dosyayi su klasore koyar,"
+    Write-Host "    acmaz: $received ."
+    Write-Host ' 4. Kart Windows''a geri verilir, internetin kac saniye yok oldugu olculur.'
+    Write-Host '    (Internet sinamasi: Windows''un kendi deneme adresi msftconnecttest.com.)'
+    Write-Host ' Bir sorun olursa en gec 20 dakikada kendiliginden geri verilir. Pencereyi KAPATMAYIN.'
+    Write-Host ' Devam eden indirme, goruntulu gorusme gibi isleriniz varsa bitirin.'
+} else {
+    Write-Host 'GERCEK CIHAZ DENEMESI. Sunlari yapar:'
+    Write-Host ' 1. Gecici bir sertifika olusturup guvenilen listesine ekler, deneme surucusunu kurar.'
+    Write-Host ' 2. Wi-Fi kartini bu bilgisayarin SU AN bagli oldugu aga KENDI kodumuzla baglar'
+    Write-Host '    (acik ya da WPA2 ag; sifreli agda kayitli sifre yalnizca programin belleginde kalir;'
+    Write-Host '    kullanici adi isteyen agda once eaplogin.exe ile giris kaydedilmis olmali).'
+    Write-Host '    Gecici sanal ag kartlari (AXDrop, awdl0) ve iki guvenlik duvari kurali eklenir.'
+    Write-Host ' 3. Interneti sinar: ping, DNS, bir web sayfasi ve speed.cloudflare.com adresinden'
+    Write-Host '    8 MB hiz denemesi (veri saklanmaz; AirDrop sirasinda bir kez daha).'
+    if (-not $ConnectOnly) {
+        Write-Host " 4. AirDrop alicisini baslatir: ONAY SORMAZ, gelen dosyayi su klasore koyar,"
+        Write-Host "    acmaz: $received . HAZIR yazinca iPhone'dan bir fotograf gonderin."
+        if (-not $NoSplit) {
+            Write-Host " 5. Sonra oburu: erisim noktasi AirDrop kanalinda degilse (ya da tersi) bir fotograf"
+            Write-Host '    daha istenir. Bluetooth acik olmali.'
+        }
     }
+    Write-Host ' Sonda her sey kaldirilir ve Wi-Fi karti Intel surucusune geri verilir.'
+    Write-Host ' Bu sirada internet sizin kodumuzdan gecer; bir sorun olursa en gec 20 dakikada'
+    Write-Host ' kendiliginden geri verilir. Pencereyi KAPATMAYIN. Acik islerinizi kaydedin.'
 }
-Write-Host ' Sonda her sey kaldirilir ve Wi-Fi karti Intel surucusune geri verilir.'
-Write-Host ' Bu sirada internet sizin kodumuzdan gecer; bir sorun olursa en gec 20 dakikada'
-Write-Host ' kendiliginden geri verilir. Pencereyi KAPATMAYIN. Acik islerinizi kaydedin.'
 Write-Host " Bluetooth su an: $(Get-Bluetooth)"
 # A cable or a VPN would carry the internet tests instead of the card.
 $wifi = Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.PnPDeviceID -like "$hardware*" }
@@ -333,21 +350,8 @@ function Test-AirDrop([string]$Case, $Link, $Watcher) {
     return [bool]$done
 }
 
-# ---- the test ---------------------------------------------------------------
-Start-Transcript -Path $log -Force | Out-Null
-$link = $null; $awdl = $null; $watcher = $null
-$result = [ordered]@{ 'baglanti' = $false; 'internet' = $false }
-try {
-    New-Item -ItemType Directory -Force $received | Out-Null
-    Write-Host '--- Hazirlik ---'
-    if ($RealMac) { $env:AXDROP_REAL_MAC = '1' }
-    $link = New-Child "$out\fwboot.exe" "`"$firmware`" --link `"$wintun`"" 'radio'
-    if (-not (Wait-Line $link '^@memory ready' 90)) { throw 'Kart bellegi hazirlanamadi (bilgisayari yeniden baslatip deneyin).' }
-    Send-Line $link 'network'
-    $network = Wait-Line $link '^@network' 20
-    Write-Host "  Windows'un agi: $network"
-    if ($network -notmatch '^@network ok') { throw 'Bu ag desteklenmiyor ya da bagli degil.' }
-
+# The probe driver, signed by a certificate made for this run.
+function New-SignedDriver {
     if (Test-Path $signed) { Remove-Item $signed -Recurse -Force }
     New-Item -ItemType Directory -Force $signed | Out-Null
     Copy-Item "$out\package\*" $signed
@@ -364,64 +368,168 @@ try {
     & $signtool sign /q /fd sha256 /sm /s My /sha1 $cert.Thumbprint "$signed\axprobe.cat"
     if ($LASTEXITCODE -ne 0) { throw 'Katalog imzalanamadi.' }
     Remove-Item "Cert:\LocalMachine\My\$($cert.Thumbprint)" -DeleteKey
+}
+
+# Whether the internet answers, the way Windows itself asks.
+function Test-WindowsNet {
+    try {
+        $r = Invoke-WebRequest -Uri 'http://www.msftconnecttest.com/connecttest.txt' -UseBasicParsing -TimeoutSec 2
+        return "$($r.Content)" -match 'Microsoft Connect Test'
+    } catch { return $false }
+}
+
+# -Borrow, up to the transfer: wait for a phone, take the card, receive one file.
+# What it starts and measures is left in script variables, for the clean-up.
+function Invoke-Borrow {
+    $script:radio = New-Child "$out\fwboot.exe" "`"$firmware`" --service 6 600" 'radio'
+    if (-not (Wait-Line $script:radio '^MEMORY_READY' 90)) { throw 'Kart bellegi hazirlanamadi (bilgisayari yeniden baslatip deneyin).' }
+    New-SignedDriver
     & $firewall | Out-Null
-    Write-Host '  Wi-Fi karti deneme surucusune veriliyor...'
+    if (-not (Test-WindowsNet)) { Write-Host '  UYARI: internet sinamasi su an da cevap vermiyor; kesinti olcumu yaniltici olabilir.' }
+    $script:watcher = New-Child "$out\blewatch.exe" '' 'ble'
+    Write-Host ''
+    Write-Host '*************************************************************'
+    Write-Host '***  HAZIR. iPhone''u bilgisayarin yanina getirin.        ***'
+    Write-Host '***  Fotograf sec > Paylas > AirDrop, ve o ekrani ACIK   ***'
+    Write-Host '***  tutun. AX201-Test gorununce ona dokunun.            ***'
+    Write-Host '***  (5 dakika beklenir.)                                ***'
+    Write-Host '*************************************************************'
+    $heard = $null; $loudest = -999
+    $until = (Get-Date).AddSeconds(300)
+    while (-not $heard -and (Get-Date) -lt $until) {
+        Read-Children
+        while ($script:watcher.Seen -lt $script:watcher.Lines.Count) {
+            if ($script:watcher.Lines[$script:watcher.Seen] -match '^AIRDROP\s+(-?\d+)') {
+                $dbm = [int]$Matches[1]
+                $loudest = [Math]::Max($loudest, $dbm)
+                # Only a phone close by: other people's phones must not cost the internet.
+                if ($dbm -ge -70) { $heard = Get-Date }
+            }
+            $script:watcher.Seen++
+        }
+        if ($script:radio.P.HasExited) { throw 'Radyo programi beklerken kapandi.' }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not $heard) { throw "Yakinda AirDrop acan iPhone duyulmadi (en guclu sinyal: $loudest dBm)." }
+    Write-Host "  iPhone duyuldu (sinyal $loudest dBm). Kart aliniyor..."
+
+    $script:swapped = Get-Date
     & $devcon update "$signed\axprobe.inf" $hardware | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "devcon basarisiz: $LASTEXITCODE" }
+    if (-not (Wait-Line $script:radio '^RADIO_READY' 60)) { throw 'Kart hazir olmadi.' }
+    $script:awdl = New-Child $awdld '-c 6 -r -v' 'awdld'
+    $engine = New-Child $python "-u `"$PSScriptRoot\airdrop\engine.py`" --name AX201-Test --take-all --outdir `"$received`"" 'airdrop'
+    $script:engine = $engine
+    if (-not (Wait-Line $engine '"event": "receiving", "on": true' 40)) { throw 'AirDrop alicisi hazir olamadi.' }
+    $ready = Get-Date
+    $script:result['bilgisayar-gorundu'] = $true
+    Write-Host ('  AX201-Test hazir: iPhone duyulduktan {0:N1} sn sonra' -f ($ready - $heard).TotalSeconds)
 
-    $awdl = New-Child $awdld '-c 6 -r -v' 'awdld'
-    Write-Host '--- Baglanti ---'
-    $began = Get-Date
-    Send-Line $link 'connect'
-    # "failed" comes after three tries: no need to wait out the whole time.
-    $online = Wait-Line $link '^@state (online|failed)' 90
-    if ($online -notmatch '^@state online') {
-        $link.Lines | Where-Object { $_ -match '^(@state|@stuck|@crash|Istasyon)|alindi:|gonderildi:|istasyon ozeti|neden kodu' } |
-            Select-Object -Last 20 | ForEach-Object { Write-Host "  $_" }
-        throw "Aga baglanilamadi: $online"
-    }
-    Write-Host ('  {0}  ({1:N1} sn)' -f $online, ((Get-Date) - $began).TotalSeconds)
-    $result['baglanti'] = $true
-    Write-Host '--- Internet (bizim baglantidan) ---'
-    $result['internet'] = Test-Internet
-    if (-not $result['internet'] -and $LoginPause) {
-        Write-Host ''
-        Write-Host '  Simdi bir tarayici acip herhangi bir http:// adresine gidin (ornegin neverssl.com).'
-        Write-Host '  Giris sayfasi cikarsa giris yapin. Bitince buraya donup Enter tusuna basin.'
-        [void](Read-Host '  Enter')
-        $result['internet'] = Test-Internet
-    }
-
-    if (-not $ConnectOnly) {
-        # Split: the access point is not on AirDrop's channel, so Bluetooth has to wake us.
-        $split = $online -match ' split '
-        if ($split) {
-            if ((Get-Bluetooth) -ne 'On') {
-                Write-Host '  UYARI: erisim noktasi baska kanalda ve Bluetooth kapali: iPhone gormeyebilir.'
+    $start = $null; $done = $null
+    $until = $ready.AddSeconds(180)
+    while (-not $done -and (Get-Date) -lt $until) {
+        Read-Children
+        while ($engine.Seen -lt $engine.Lines.Count) {
+            $line = $engine.Lines[$engine.Seen]; $engine.Seen++
+            if (-not $start -and $line -match '"event": "(asked|incoming)"') {
+                $start = Get-Date
+                $until = $start.AddSeconds(180)
+                Write-Host ('  aktarim basladi ({0:N1} sn sonra)' -f ($start - $ready).TotalSeconds)
             }
-            $watcher = New-Child "$out\blewatch.exe" '' 'ble'
+            if ($line -match '"event": "stored"') { $done = Get-Date }
         }
-        $result['airdrop'] = Test-AirDrop $(if ($split) { 'erisim noktasi baska kanalda' } else { 'ayni kanalda' }) $link $watcher
-        if ($split) { [void](Wait-Line $link '^@visit home' 30) }
-        Write-Host "  sonrasinda ping: $(if (Test-Ping) { 'tamam' } else { 'BASARISIZ' })"
-        if (-not $NoSplit) {
-            $channel = if ($split) { 6 } else { $OtherChannel }
-            if (-not $split -and (Get-Bluetooth) -ne 'On') {
-                Write-Host "--- Ikinci deneme ATLANDI: Bluetooth $(Get-Bluetooth) ---"
-            } else {
-                Write-Host "--- Ikinci deneme: $channel. kanaldaki erisim noktasi ---"
-                Send-Line $link 'release'
-                [void](Wait-Line $link '^@state released' 20)
-                Send-Line $link "connect $channel"
-                $online = Wait-Line $link '^@state (online|failed)' 60
-                if ($online -notmatch '^@state online') {
-                    Write-Host "  $channel. kanalda erisim noktasi bulunamadi ya da baglanilamadi."
+        Start-Sleep -Milliseconds 100
+    }
+    if ($done) {
+        $script:result['fotograf'] = $true
+        Write-Host '  fotograf geldi'
+        if ($start) { Write-Host ('  aktarim suresi: {0:N1} sn' -f ($done - $start).TotalSeconds) }
+        Start-Sleep -Seconds 2    # the phone is still being answered
+    } else {
+        Write-Host '  fotograf GELMEDI (sure doldu)'
+    }
+}
+
+# ---- the test ---------------------------------------------------------------
+Start-Transcript -Path $log -Force | Out-Null
+$link = $null; $awdl = $null; $watcher = $null
+$result = [ordered]@{ 'baglanti' = $false; 'internet' = $false }
+$radio = $null; $engine = $null; $swapped = $null
+if ($Borrow) { $result = [ordered]@{ 'bilgisayar-gorundu' = $false; 'fotograf' = $false } }
+try {
+    New-Item -ItemType Directory -Force $received | Out-Null
+    Write-Host '--- Hazirlik ---'
+    if ($Borrow) {
+        Invoke-Borrow
+    } else {
+        if ($RealMac) { $env:AXDROP_REAL_MAC = '1' }
+        $link = New-Child "$out\fwboot.exe" "`"$firmware`" --link `"$wintun`"" 'radio'
+        if (-not (Wait-Line $link '^@memory ready' 90)) { throw 'Kart bellegi hazirlanamadi (bilgisayari yeniden baslatip deneyin).' }
+        Send-Line $link 'network'
+        $network = Wait-Line $link '^@network' 20
+        Write-Host "  Windows'un agi: $network"
+        if ($network -notmatch '^@network ok') { throw 'Bu ag desteklenmiyor ya da bagli degil.' }
+
+        New-SignedDriver
+        & $firewall | Out-Null
+        Write-Host '  Wi-Fi karti deneme surucusune veriliyor...'
+        & $devcon update "$signed\axprobe.inf" $hardware | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "devcon basarisiz: $LASTEXITCODE" }
+
+        $awdl = New-Child $awdld '-c 6 -r -v' 'awdld'
+        Write-Host '--- Baglanti ---'
+        $began = Get-Date
+        Send-Line $link 'connect'
+        # "failed" comes after three tries: no need to wait out the whole time.
+        $online = Wait-Line $link '^@state (online|failed)' 90
+        if ($online -notmatch '^@state online') {
+            $link.Lines | Where-Object { $_ -match '^(@state|@stuck|@crash|Istasyon)|alindi:|gonderildi:|istasyon ozeti|neden kodu' } |
+                Select-Object -Last 20 | ForEach-Object { Write-Host "  $_" }
+            throw "Aga baglanilamadi: $online"
+        }
+        Write-Host ('  {0}  ({1:N1} sn)' -f $online, ((Get-Date) - $began).TotalSeconds)
+        $result['baglanti'] = $true
+        Write-Host '--- Internet (bizim baglantidan) ---'
+        $result['internet'] = Test-Internet
+        if (-not $result['internet'] -and $LoginPause) {
+            Write-Host ''
+            Write-Host '  Simdi bir tarayici acip herhangi bir http:// adresine gidin (ornegin neverssl.com).'
+            Write-Host '  Giris sayfasi cikarsa giris yapin. Bitince buraya donup Enter tusuna basin.'
+            [void](Read-Host '  Enter')
+            $result['internet'] = Test-Internet
+        }
+
+        if (-not $ConnectOnly) {
+            # Split: the access point is not on AirDrop's channel, so Bluetooth has to wake us.
+            $split = $online -match ' split '
+            if ($split) {
+                if ((Get-Bluetooth) -ne 'On') {
+                    Write-Host '  UYARI: erisim noktasi baska kanalda ve Bluetooth kapali: iPhone gormeyebilir.'
+                }
+                $watcher = New-Child "$out\blewatch.exe" '' 'ble'
+            }
+            $result['airdrop'] = Test-AirDrop $(if ($split) { 'erisim noktasi baska kanalda' } else { 'ayni kanalda' }) $link $watcher
+            if ($split) { [void](Wait-Line $link '^@visit home' 30) }
+            Write-Host "  sonrasinda ping: $(if (Test-Ping) { 'tamam' } else { 'BASARISIZ' })"
+            if (-not $NoSplit) {
+                $channel = if ($split) { 6 } else { $OtherChannel }
+                if (-not $split -and (Get-Bluetooth) -ne 'On') {
+                    Write-Host "--- Ikinci deneme ATLANDI: Bluetooth $(Get-Bluetooth) ---"
                 } else {
-                    Write-Host "  $online"
-                    if ($online -match ' split ' -and -not $watcher) { $watcher = New-Child "$out\blewatch.exe" '' 'ble' }
-                    Write-Host "  internet: $(if (Test-Internet) { 'tamam' } else { 'SORUN' })"
-                    $result['airdrop-2'] = Test-AirDrop "$channel. kanal" $link $watcher
-                    Write-Host "  sonrasinda ping: $(if (Test-Ping) { 'tamam' } else { 'BASARISIZ' })"
+                    Write-Host "--- Ikinci deneme: $channel. kanaldaki erisim noktasi ---"
+                    Send-Line $link 'release'
+                    [void](Wait-Line $link '^@state released' 20)
+                    Send-Line $link "connect $channel"
+                    $online = Wait-Line $link '^@state (online|failed)' 60
+                    if ($online -notmatch '^@state online') {
+                        Write-Host "  $channel. kanalda erisim noktasi bulunamadi ya da baglanilamadi."
+                    } else {
+                        Write-Host "  $online"
+                        if ($online -match ' split ' -and -not $watcher) { $watcher = New-Child "$out\blewatch.exe" '' 'ble' }
+                        Write-Host "  internet: $(if (Test-Internet) { 'tamam' } else { 'SORUN' })"
+                        $result['airdrop-2'] = Test-AirDrop "$channel. kanal" $link $watcher
+                        Write-Host "  sonrasinda ping: $(if (Test-Ping) { 'tamam' } else { 'BASARISIZ' })"
+                    }
                 }
             }
         }
@@ -439,6 +547,12 @@ finally {
     }
     Stop-Child $watcher 5
     Stop-Child $link 10
+    if ($Borrow) {
+        # The AWDL daemon first: the radio program ends when its client leaves.
+        Stop-Child $engine 5
+        if ($awdl -and -not $awdl.P.HasExited) { $awdl.P.Kill() }
+        if ($radio -and -not $radio.P.WaitForExit(10000)) { $radio.P.Kill() }
+    }
     if ($awdl -and -not $awdl.P.WaitForExit(15000)) { $awdl.P.Kill() }
     Read-Children
     & $firewall -Remove | Out-Null
@@ -450,6 +564,14 @@ finally {
     }
     Write-Host "Windows Wi-Fi yeniden bagli: $(if ($back) { 'evet' } else { 'HAYIR (restore.ps1 ya da yeniden baslatma)' })"
     $result['wifi-geri'] = $back
+    if ($Borrow -and $swapped) {
+        $online = $false
+        $until = (Get-Date).AddSeconds(90)
+        while (-not $online -and (Get-Date) -lt $until) { $online = Test-WindowsNet; if (-not $online) { Start-Sleep -Milliseconds 500 } }
+        $result['internet-geri'] = $online
+        if ($online) { Write-Host ('  INTERNET KESINTISI: toplam {0:N0} sn' -f ((Get-Date) - $swapped).TotalSeconds) }
+        else { Write-Host '  internet 90 sn icinde geri gelmedi (giris sayfasi olabilir)' }
+    }
     # How the visits went: how often the card came home during them.
     if ($link) { $link.Lines | Where-Object { $_ -match 'eve ugradi|^@visit' } | ForEach-Object { Write-Host "  $_" } }
     foreach ($name in 'radio', 'awdld', 'airdrop', 'ble') {

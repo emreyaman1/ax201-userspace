@@ -1154,6 +1154,7 @@ int main(int argc, char **argv)
     BOOL memory_only;
     BOOL serve = FALSE, service = FALSE, station = FALSE;
     int serve_channel = 6, serve_seconds = 0, install_from = 0;
+    int service_wait = 180;    /* seconds --service waits for the driver */
     const char *station_ssid = "";
 
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -1232,11 +1233,16 @@ int main(int argc, char **argv)
     } else if (argc > 3 && strcmp(argv[2], "--service") == 0) {
         /* For the app: nobody installs anything from here. It prints
          * MEMORY_READY, waits for the driver to be put on the card, serves
-         * the pipe, and ends when the client has left or on Ctrl+C. */
+         * the pipe, and ends when the client has left or on Ctrl+C. An
+         * optional fourth argument is how many seconds it waits for the
+         * driver (hwtest -Borrow holds the memory until a phone shows up). */
         serve = TRUE;
         service = TRUE;
         g_exit_on_leave = TRUE;
         serve_channel = atoi(argv[3]);
+        if (argc > 4) {
+            service_wait = atoi(argv[4]);
+        }
         SetConsoleCtrlHandler(OnBreak, TRUE);
     }
     if (install_from > 0) {
@@ -1247,10 +1253,10 @@ int main(int argc, char **argv)
     }
     if (service) {
         /* The memory is held: whoever started this may now move the card to
-         * the driver. It is waited for, up to three minutes. */
+         * the driver. It is waited for, three minutes unless told. */
         printf("MEMORY_READY\n");
     }
-    g_device = OpenProbe(service ? 720 : 40);
+    g_device = OpenProbe(service ? service_wait * 4 : 40);
     if (g_device == INVALID_HANDLE_VALUE) {
         printf("Windows hatasi %lu\n", GetLastError());
         FreeBlocks();
