@@ -141,6 +141,8 @@ if ($console::GetConsoleMode($handle, [ref]$mode)) {
 # (outside the build folder, which build.ps1 wipes)
 $flagDir = Join-Path $env:USERPROFILE 'axprobe-flags'
 New-Item -ItemType Directory -Force $flagDir | Out-Null
+# Which adapter has the saved networks now: restore.ps1 brings them to the next one.
+if ($wifi) { Set-Content -Path (Join-Path $flagDir 'wifi-adapter.txt') -Value $wifi.InterfaceGuid }
 $flag = Join-Path $flagDir ('hwtest-done-{0:yyyyMMdd-HHmmss}.flag' -f (Get-Date))
 Start-Process powershell.exe -WindowStyle Hidden -ArgumentList (
     "-NoProfile -ExecutionPolicy Bypass -File `"$PSScriptRoot\test\watchdog.ps1`" -Flag `"$flag`" " +
