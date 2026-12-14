@@ -42,10 +42,13 @@ programımızla sürüp iPhone ile AirDrop yapmak; hedef: Wi-Fi kopmadan. Ayrın
 * Aynı denemede sorun: ilk bağlanma isteği erken gidip başarısız oluyor (8002,
   Windows 3 sn sonra kendi bağlanıyor) ve yeni bağdaştırıcı önceki 2,4 GHz
   yerine zayıf bir 5 GHz noktasını seçiyor (-85 dBm, dakikalarca teklemek).
-  Düzeltme **henüz kurulmadı**: `Wlan.Join` sonucu bekleyip yineliyor, önce
-  geçişten önceki erişim noktasını (BSSID) istiyor (5 sn; sonra herhangi biri).
-  Takas: o bağlantı sürdükçe sürücü başka noktaya geçmeyebilir.
-  `--check` 231/231.
+  Düzeltme kuruldu, iki geçişte de aynı erişim noktasına döndü; aktarım sonu ->
+  internet 13 sn ve 24 sn (yurtta sinyal o sırada her yayında %20-31; geçiş
+  yokken de 40 bağlantıdan 5'i başarısızdı, yani teklemenin çoğu sinyalden).
+  Kayıtlarda kendi hatam: `Wlan.Join` 600 ms'de vazgeçip bekleyen isteği iptal
+  ediyordu. Artık erişim noktası duyulana kadar bekleniyor (`Wlan.Hears`) ve
+  istek yinelenmiyor; bu son düzeltme **henüz kurulmadı**. `--check` 232/232.
+  Katıldıktan sonra internetin 5-10 sn daha gelmemesinin nedeni bilinmiyor.
 * Yurt ağında dış adrese ping güvenilir ölçü değil (bir kez 15/15 cevapsızken
   web çalışıyordu).
 

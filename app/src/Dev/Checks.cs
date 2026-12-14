@@ -965,6 +965,8 @@ public static class Checks
         Expect(asked is null || !shown.Success
                || Convert.ToHexString(asked.AccessPoint).Equals(shown.Groups[1].Value.Replace(":", ""), StringComparison.OrdinalIgnoreCase),
                "and which access point of it, as netsh names it");
+        Expect(asked is null || Wlan.Hears(asked.Adapter, asked.AccessPoint),
+               "and that access point is among those heard");
     }
 
     /// <summary>The borrowing service's decisions: Windows keeps the card until an iPhone needs it.</summary>

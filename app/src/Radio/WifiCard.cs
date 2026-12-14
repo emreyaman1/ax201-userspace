@@ -266,14 +266,30 @@ public sealed class WindowsCard : ICard
             if (noted.Length == 0) return false;
             var point = noted.Length > 1 ? Convert.FromHexString(noted[1]) : null;
             var clock = Stopwatch.StartNew();
-            while (clock.Elapsed < TimeSpan.FromSeconds(10))
+            var scanned = TimeSpan.FromSeconds(-10);
+            // Asked for once it has been heard: before that Windows refuses at once, and the new
+            // adapter has heard nothing yet. Past four seconds it is not about: whichever is.
+            while (!Wlan.Hears(id, point) && clock.Elapsed < TimeSpan.FromSeconds(4))
             {
-                // The access point it was on while that can be heard; after that whichever Windows finds.
-                if (Wlan.Join(id, noted[0], clock.Elapsed < TimeSpan.FromSeconds(5) ? point : null))
+                if (clock.Elapsed - scanned > TimeSpan.FromSeconds(1.5))
+                {
+                    Wlan.Scan(id);
+                    scanned = clock.Elapsed;
+                }
+                Thread.Sleep(50);
+            }
+            if (!Wlan.Hears(id, point)) point = null;
+            while (clock.Elapsed < TimeSpan.FromSeconds(12))
+            {
+                // Windows may have joined it by itself meanwhile: another request would drop that.
+                var on = Wlan.Current();
+                if (on?.Adapter == id && on.Profile == noted[0] && (point is null || on.AccessPoint.AsSpan().SequenceEqual(point))
+                    || Wlan.Join(id, noted[0], point))
                 {
                     File.Delete(NotedNetwork);
                     return true;
                 }
+                point = null;
                 Thread.Sleep(200);
             }
             return false;

@@ -13,7 +13,7 @@ public static class Wlan
     private const int AccessPointOffset = 560;
 
     /// <summary>A saved network and the access point (6 bytes) of it that is in use.</summary>
-    public sealed record Joined(string Profile, byte[] AccessPoint);
+    public sealed record Joined(string Profile, byte[] AccessPoint, Guid Adapter);
 
     /// <summary>What a Wi-Fi adapter is on, or null.</summary>
     public static Joined? Current()
@@ -34,7 +34,7 @@ public static class Wlan
                     var point = new byte[6];
                     if (name is not null) Marshal.Copy(data + AccessPointOffset, point, 0, point.Length);
                     WlanFreeMemory(data);
-                    if (name is { Length: > 0 }) return new Joined(name, point);
+                    if (name is { Length: > 0 }) return new Joined(name, point, adapter);
                 }
                 return null;
             }
@@ -47,6 +47,43 @@ public static class Wlan
         {
             WlanCloseHandle(handle, IntPtr.Zero);
         }
+    }
+
+    /// <summary>Whether `adapter` has heard that access point lately; a request for one it has
+    /// not is refused. Without an address, whether it has heard anything. Asks for a scan if not.</summary>
+    public static bool Hears(Guid adapter, byte[]? accessPoint)
+    {
+        const int entry = 360, address = 40;    // WLAN_BSS_ENTRY, after the name (36) and the phy (4)
+        if (WlanOpenHandle(2, IntPtr.Zero, out _, out var handle) != 0) return false;
+        try
+        {
+            if (WlanGetNetworkBssList(handle, ref adapter, IntPtr.Zero, 3, false, IntPtr.Zero, out var list) != 0) return false;
+            try
+            {
+                var heard = new byte[6];
+                for (var i = 0; i < Marshal.ReadInt32(list, 4); i++)
+                {
+                    Marshal.Copy(list + ListHeader + i * entry + address, heard, 0, heard.Length);
+                    if (accessPoint is null || heard.AsSpan().SequenceEqual(accessPoint)) return true;
+                }
+                return false;
+            }
+            finally
+            {
+                WlanFreeMemory(list);
+            }
+        }
+        finally
+        {
+            WlanCloseHandle(handle, IntPtr.Zero);
+        }
+    }
+
+    public static void Scan(Guid adapter)
+    {
+        if (WlanOpenHandle(2, IntPtr.Zero, out _, out var handle) != 0) return;
+        _ = WlanScan(handle, ref adapter, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+        WlanCloseHandle(handle, IntPtr.Zero);
     }
 
     /// <summary>Asks Windows to join `profile` on `adapter`, on that access point if one is given,
@@ -73,7 +110,8 @@ public static class Wlan
                 return false;
             }
             var clock = Stopwatch.StartNew();
-            while (clock.Elapsed < TimeSpan.FromSeconds(6))
+            var underWay = false;
+            while (clock.Elapsed < TimeSpan.FromSeconds(8))
             {
                 Thread.Sleep(50);
                 if (WlanQueryInterface(handle, ref adapter, InterfaceStateOf, IntPtr.Zero, out _, out var data, IntPtr.Zero) != 0)
@@ -81,12 +119,10 @@ public static class Wlan
                 var state = Marshal.ReadInt32(data);
                 WlanFreeMemory(data);
                 if (state == Connected) return true;
-                // It takes a moment to leave this state; still in it after that, the attempt is over.
-                if (state == Disconnected && clock.Elapsed > TimeSpan.FromMilliseconds(600))
-                {
-                    _ = WlanScan(handle, ref adapter, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
-                    return false;
-                }
+                // Windows stays "disconnected" for seconds while it looks for the network: a new
+                // request made then would only cancel this one.
+                if (state != Disconnected) underWay = true;
+                else if (underWay || clock.Elapsed > TimeSpan.FromSeconds(5)) return false;
             }
             return false;
         }
@@ -120,6 +156,9 @@ public static class Wlan
     private static extern int WlanConnect(IntPtr handle, ref Guid adapter, ref Parameters parameters, IntPtr reserved);
     [DllImport("wlanapi.dll")]
     private static extern int WlanScan(IntPtr handle, ref Guid adapter, IntPtr ssid, IntPtr data, IntPtr reserved);
+    [DllImport("wlanapi.dll")]
+    private static extern int WlanGetNetworkBssList(IntPtr handle, ref Guid adapter, IntPtr ssid, int bssType,
+                                                    [MarshalAs(UnmanagedType.Bool)] bool secured, IntPtr reserved, out IntPtr list);
     [DllImport("wlanapi.dll")]
     private static extern void WlanFreeMemory(IntPtr memory);
 }
