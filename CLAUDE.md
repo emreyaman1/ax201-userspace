@@ -7,7 +7,7 @@ programımızla sürüp iPhone ile AirDrop yapmak; hedef: Wi-Fi kopmadan. Ayrın
 
 ## Durum (2026-12-14)
 
-### Uygulama artık "ödünç alma" ile çalışıyor (kurulum henüz yapılmadı)
+### Uygulama "ödünç alma" ile çalışıyor (14 Aralık: kuruldu, iki fotoğraf geldi)
 
 * Hizmet `app/src/Radio/BorrowService.cs`: kart Windows'ta kalır; yakındaki iPhone
   AirDrop açınca (BLE, >= -70 dBm) ya da uygulamadan "iPhone'a gönder" denince
@@ -21,8 +21,11 @@ programımızla sürüp iPhone ile AirDrop yapmak; hedef: Wi-Fi kopmadan. Ayrın
   (okul girişiyle bağlanmak henüz denenmedi).
 * Kartsız kontroller: `axdrop.exe --check <klasör>` 220/220. Paket:
   `%USERPROFILE%\axdrop-dist\AXDrop` (`install.cmd`; `-DryRun` denendi).
-* Gerçek kartta denenmemiş olanlar: yeni keşif yaması, hızlı geri verme, ağların
-  taşınması, hizmetin kendisi.
+* Kurulu program gerçek kartta: bilgisayar telefonda ~7 sn'de göründü (önce 26);
+  internet kesintisi 1. aktarım ~50 sn, 2. aktarım ~31 sn; aktarımdan sonra
+  geri gelmesi 11-13 sn (en büyük sabit pay). 29 kayıtlı ağ iki geçişte de
+  korundu. Geçişten sonra Windows başka bir kayıtlı ağa bağlanabiliyor. Her
+  geçiş eski bir bağdaştırıcı kaydı bırakıyor (temizlenmiyor).
 
 ### Güncel (12 Aralık gecesi): donanım denemelerinin özeti
 

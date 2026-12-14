@@ -234,3 +234,16 @@ Gerçek kartta ilk deneme başarılı: Windows ağdayken iPhone AirDrop ekranın
 | **internetin kesik kaldığı toplam süre** | **73 sn** |
 
 Kısaltılabilecekler (ölçülmedi): telefon mDNS sorusunu hazır olduktan 1 sn sonra gönderdi ama `/Discover` bağlantısını 24 sn sonra açtı; neden bakılmalı. Geri vermede sürücü paketini silmek yerine uygulamanın `GiveBack` yolu kullanılmalı.
+
+## 14 Aralık akşamı: kurulu program ile iki fotoğraf
+
+| Adım | 1. aktarım | 2. aktarım |
+|---|---|---|
+| Telefon duyuldu -> kart hazır | 3,9 sn | 3,0 sn |
+| Kart hazır -> dosya kaydedildi (seçme dahil) | 32 sn | 16 sn |
+| Kart geri veriliyor -> internet geldi | ~13 sn | ~11 sn |
+| İnternet kesintisi (toplam) | ~50 sn | ~31 sn |
+
+Dosyalar 3,0 ve 4,2 MB. Bilgisayarın telefonda görünmesi kullanıcıya göre ~7 sn.
+Kayıtlı ağlar: yalnız dosyaları kopyalamak yetmedi (Windows hiçbirini
+listelemedi); dosyalar + `WlanSvc\Interfaces` kayıtları ile 29'u da geldi.
