@@ -51,8 +51,13 @@ programımızla sürüp iPhone ile AirDrop yapmak; hedef: Wi-Fi kopmadan. Ayrın
   erişim noktası, 40 bağlantıda 0 hata. Aktarım sonu -> ağa katıldı ~8 sn,
   internet ~11,7 sn. Kalan süre: sürücü yüklemesi ~3 sn, yeni bağdaştırıcının
   yayınları taraması ~4 sn, adres sonrası ~3,5 sn. `--check` 232/232.
-  Denenmedi: yeniden başlatmadan sonra kendiliğinden açılma, okul ağlarında
-  geçiş sonrası giriş.
+  Denenmedi: okul ağlarında geçiş sonrası giriş.
+* Yeniden başlatma denemesi (14 Aralık): fotoğraf geldi (3 MB, yükleme 7,3 sn,
+  kaydedildi -> ağda ~7 sn). Açılış satırı çalışıyor ama Windows onu oturumdan
+  ~1 dk sonra işletiyor (Shell-Core 9707); o denemede pencere daha önce elle
+  açılmıştı. Açılışta `wifi.log`: kart kilidi (`Global\axdrop-wifi-card`)
+  "access denied" (zararsız, düzeltilmedi). İkinci ödünç almada telefon hiç
+  bağlanmadı (nedeni bilinmiyor); AirDrop pencereden kapatıldı.
 * Yurt ağında dış adrese ping güvenilir ölçü değil (bir kez 15/15 cevapsızken
   web çalışıyordu).
 
