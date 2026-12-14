@@ -32,6 +32,8 @@ public static class Checks
         var folder = Directory.CreateDirectory(args[0]).FullName;
         using var log = new StreamWriter(Path.Combine(folder, "check.log")) { AutoFlush = true };
         _log = log;
+        // The expectations below are written in English, whatever Windows speaks.
+        L.Turkish = false;
         try
         {
             Colors();
@@ -41,9 +43,15 @@ public static class Checks
             Motion.Reduced = true;
             States(app);
             Card();
+            Networks(Path.Combine(folder, "networks"));
+            Tidying(Path.Combine(folder, "tidy"));
             RadioWatch(app);
             Carrying(folder);
             Supervisor(Path.Combine(folder, "supervised"));
+            Service();
+            Borrowing();
+            ServiceWindow(app, Path.Combine(folder, "link"));
+            Turkish(app);
         }
         catch (Exception error)
         {
@@ -283,6 +291,16 @@ public static class Checks
         Expect(live is { HasVideo: true, Hint: "IMG_1.jpg, a Live Photo" } && world.Desk.Opened.Last() == "open " + Path.Combine(shelf, "IMG_1.MOV"),
                "the photo says it is a Live Photo, and Play the video opens its video (recorded)");
         Expect(model.Received.First(file => file.Name == "note.txt") is { HasVideo: false, Hint: "note.txt" }, "any other file has no video to play");
+        Expect(world.Desk.Copied.Count == 0, "nothing is copied when a picture came with the note");
+
+        Directory.CreateDirectory(shelf);
+        File.WriteAllText(Path.Combine(shelf, "text.txt"), "merhaba dünya");
+        File.WriteAllText(Path.Combine(shelf, "site.url"), "[InternetShortcut]\r\nURL=https://example.org/a?b=1\r\n");
+        world.Engine.Say(new { @event = "stored", id = "r4", folder = shelf, names = new[] { "text.txt" } });
+        Expect(world.Desk.Copied.LastOrDefault() == "merhaba dünya", "text that arrives goes on the clipboard");
+        world.Engine.Say(new { @event = "stored", id = "r5", folder = shelf, names = new[] { "site.url" } });
+        Expect(world.Desk.Copied.LastOrDefault() == "https://example.org/a?b=1", "a link that arrives goes on the clipboard as its address");
+        Expect(Words.Things(["text.txt"]) == "a text", "text is called a text");
 
         Handover(app);
         Quitting();
@@ -670,6 +688,588 @@ public static class Checks
         Expect(held.AfterExit("""{"step":"giving"}""", true).Phase == RadioPhase.Off
                && killed.AfterExit("""{"step":"done","ended":"stopped","wifi":"back","why":""}""", true).Phase == RadioPhase.Off,
                "it ends with Wi-Fi holding the card, or says it is done -> as before");
+    }
+
+    /// <summary>The link service's decisions, with scripted programs, card and clock.</summary>
+    private static void Service()
+    {
+        var now = new DateTime(2026, 12, 11, 12, 0, 0, DateTimeKind.Utc);
+        var wanted = new LinkWanted(false);
+        var programs = new ScriptedPrograms();
+        var card = new ScriptedCard();
+        LinkStatus last = new("none");
+        var service = new LinkService(programs, card, @"C:\stand-in\axprobe.inf", () => wanted, status => last = status,
+                                      now: () => now);
+        void Run(double seconds)
+        {
+            for (var elapsed = 0.0; elapsed < seconds; elapsed += 0.2)
+            {
+                now = now.AddSeconds(0.2);
+                service.Tick();
+            }
+        }
+
+        Run(2);
+        Expect(programs.Links.Count == 1 && card.Calls.Count == 0 && last.State == LinkStates.Off
+               && programs.Links[0].Told.Count == 0,
+               $"off: the radio program holds the memory, the card stays with Windows ({last.State})");
+
+        wanted = new LinkWanted(true);
+        Run(2);
+        var link = programs.Links[0];
+        Expect(card.Calls.SequenceEqual([@"take C:\stand-in\axprobe.inf"]) && link.Told.SequenceEqual(["network", "connect"])
+               && programs.Awdls.Count == 1 && programs.Watchers.Count == 1,
+               $"on: the network is asked first, then the card is taken and the programs started: {string.Join(", ", link.Told)}");
+        Expect(last.State == LinkStates.Online && last is { Channel: 6, Shared: true, Secured: false },
+               $"online, shared channel: {last.State} ch {last.Channel}");
+
+        programs.Watchers[0].Says("BLE listening", "AIRDROP -55");
+        Run(1);
+        Expect(!link.Told.Contains("wake 15") && last.Bluetooth == true, "on a shared channel an AirDrop advertisement changes nothing");
+
+        // Offline for a while, then back: the card stays.
+        link.Says("@state offline the access point stopped answering");
+        Run(20);
+        Expect(last.State == LinkStates.Reconnecting && card.Calls.Count == 1, $"a short drop: the card is kept ({last.State})");
+        link.Says("@state online 11 split open");
+        Run(2);
+        Expect(last.State == LinkStates.Online && !last.Shared && last.Channel == 11, "back online, now split");
+        programs.Watchers[0].Says("AIRDROP -92");
+        Run(1);
+        Expect(!link.Told.Contains("wake 15"), "split: a phone too far away does not");
+        programs.Watchers[0].Says("AIRDROP -55");
+        Run(1);
+        Expect(link.Told.Contains("wake 15"), "split: an iPhone's advertisement wakes the AirDrop side");
+
+        // A pause of the whole PC does not count against a wait.
+        link.Says("@state offline x");
+        Run(1);
+        now = now.AddMinutes(30);
+        Run(5);
+        Expect(card.Calls.Count == 1 && last.State == LinkStates.Reconnecting,
+               "after sleep the offline wait starts again");
+
+        // Offline too long: Wi-Fi goes back, with the radio side stopped first.
+        var stoppedFirst = false;
+        card.OnGiveBack = () => stoppedFirst = programs.Awdls[0].Stopped && programs.Watchers[0].Stopped && link.Told.Contains("release");
+        Run(50);
+        Expect(card.Calls.Last() == "give back" && stoppedFirst && card.Now == CardHolder.Wifi,
+               "offline for 45 s: the programs are stopped and the card is given back");
+        Expect(last.State == LinkStates.Waiting && last.RetryAt is not null && last.Reason == "x",
+               $"it waits, and says why: {last.Reason}");
+        var takes = card.Calls.Count(call => call.StartsWith("take", StringComparison.Ordinal));
+        Run(62);
+        Expect(card.Calls.Count(call => call.StartsWith("take", StringComparison.Ordinal)) == takes + 1 && last.State == LinkStates.Online,
+               "a minute later it tries again, and is online");
+
+        // Off again.
+        wanted = new LinkWanted(false);
+        Run(2);
+        Expect(card.Now == CardHolder.Wifi && last.State == LinkStates.Off && programs.Links.Count == 1 && link.Running,
+               $"turned off: Wi-Fi back, the radio program kept for its memory ({last.State})");
+
+        // A network the link cannot join: the card is not touched.
+        programs.Network = "@network unsupported enterprise";
+        card.Calls.Clear();
+        wanted = new LinkWanted(true);
+        Run(2);
+        Expect(card.Calls.Count == 0 && last.State == LinkStates.Waiting && last.Reason == "enterprise",
+               $"an enterprise network: the card is left alone ({last.Reason})");
+        programs.Network = "@network ok open 6 remembered";
+        wanted = new LinkWanted(true, Retry: 1);
+        Run(2);
+        Expect(card.Calls.Count == 0 && last.Reason == "no-network",
+               "Windows on no network: the card is left with it, even when one is remembered");
+
+        // Never online: given back, and each wait is longer.
+        programs.Network = "@network ok wpa2 6";
+        programs.Online = null;
+        wanted = new LinkWanted(true, Retry: 2);
+        Run(2);
+        Expect(card.Calls.Count == 1 && last.State == LinkStates.Connecting && last.Secured, "try again now: it tries at once");
+        Run(76);
+        var first = last.RetryAt - now;
+        Expect(card.Now == CardHolder.Wifi && last.State == LinkStates.Waiting && first is { TotalSeconds: > 50 and <= 60 },
+               $"not online within 75 s: Wi-Fi back, next try in {first?.TotalSeconds:0} s");
+        Run(62 + 76);
+        var second = last.RetryAt - now;
+        Expect(card.Now == CardHolder.Wifi && second is { TotalMinutes: > 4 and <= 5 }, $"the next wait is longer: {second?.TotalMinutes:0.0} min");
+
+        // The radio program dies while online.
+        programs.Online = "@state online 6 shared wpa2";
+        wanted = new LinkWanted(true, Retry: 3);
+        Run(3);
+        Expect(last.State == LinkStates.Online, "online again");
+        programs.Links[^1].Running = false;
+        Run(2);
+        Expect(card.Now == CardHolder.Wifi && last.Reason == "radio-stopped", "the radio program dies: Wi-Fi back");
+        Run(65);
+        Expect(programs.Links.Count >= 2 && last.State == LinkStates.Online, "a new one is started at the next try");
+
+        // The card cannot be given back.
+        card.GiveBackFails = "Windows wants a restart to finish giving Wi-Fi back.";
+        wanted = new LinkWanted(false);
+        Run(3);
+        Expect(last.State == LinkStates.WifiLeftOff, $"it cannot be given back: said so ({last.State})");
+        card.GiveBackFails = null;
+        Run(65);
+        Expect(card.Now == CardHolder.Wifi || card.Calls.Last() == "give back", "and it is tried again");
+
+        // The card cannot be taken at all.
+        card.Now = CardHolder.Wifi;
+        card.TakeFails = "no";
+        card.Calls.Clear();
+        wanted = new LinkWanted(true, Retry: 4);
+        Run(3);
+        Expect(card.Now == CardHolder.Wifi && last.State == LinkStates.Waiting && last.Reason == "card",
+               $"taking fails: nothing is left half done ({last.Reason})");
+
+        card.TakeFails = null;
+        wanted = new LinkWanted(true, Retry: 5);
+        Run(3);
+        Expect(last.State == LinkStates.Online, "online once more");
+        programs.Links[^1].Alive = false;
+        Run(33);
+        Expect(card.Now == CardHolder.Wifi && last.Reason == "radio-silent" && programs.Links[^1].Stopped,
+               $"a radio program that goes quiet is ended and Wi-Fi given back ({last.Reason})");
+        wanted = new LinkWanted(true, Retry: 6);
+        Run(3);
+        service.Close();
+        Expect(card.Now == CardHolder.Wifi && programs.Links[^1].Told.Last() == "quit" && programs.Links[^1].Stopped,
+               "closing the service ends the programs and gives Wi-Fi back");
+    }
+
+    /// <summary>The saved networks move to the new adapter: their files and the records that list them.</summary>
+    private static void Networks(string folder)
+    {
+        if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+        var branch = $@"Software\axdrop-check-{Environment.ProcessId}";
+        using var records = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(branch);
+        try
+        {
+            void Network(string adapter, string id, string name, int order)
+            {
+                var file = Path.Combine(folder, adapter, id + ".xml");
+                Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+                File.WriteAllText(file, $"<WLANProfile xmlns=\"urn:x\"><name>{name}</name></WLANProfile>");
+                using var key = records.CreateSubKey($@"{adapter}\Profiles\{id}");
+                key.SetValue("ProfileIndex", order, Microsoft.Win32.RegistryValueKind.DWord);
+                using var meta = key.CreateSubKey("MetaData");
+                meta.SetValue("Seen", new byte[] { 1, 2 }, Microsoft.Win32.RegistryValueKind.Binary);
+            }
+            void Listed(string adapter, params string[] ids)
+            {
+                using var key = records.CreateSubKey(adapter);
+                key.SetValue("ProfileList", ids, Microsoft.Win32.RegistryValueKind.MultiString);
+            }
+            string[] List() => (string[])records.OpenSubKey("{NOW}")!.GetValue("ProfileList")!;
+            int Order(string id) => (int)records.OpenSubKey($@"{{NOW}}\Profiles\{id}")!.GetValue("ProfileIndex")!;
+
+            Network("{BEFORE}", "{A}", "school", 40);
+            Network("{BEFORE}", "{B}", "dorm", 39);
+            Network("{BEFORE}", "{C}", "Dorm", 38);
+            Listed("{BEFORE}", "{A}", "{B}", "{C}");
+            Network("{NOW}", "{D}", "dorm", 90);
+            Listed("{NOW}", "{D}");
+
+            Expect(SavedNetworks.Copy(records, folder, "{BEFORE}", "{NOW}") == 2 && List() is ["{D}", "{A}", "{C}"]
+                   && File.Exists(Path.Combine(folder, "{NOW}", "{A}.xml")) && !File.Exists(Path.Combine(folder, "{NOW}", "{B}.xml")),
+                   "the networks the new adapter lacks are listed and their files copied; a name it has is not doubled");
+            Expect(Order("{D}") == 90 && Order("{A}") == 89 && Order("{C}") == 88
+                   && records.OpenSubKey(@"{NOW}\Profiles\{A}\MetaData")!.GetValue("Seen") is byte[] { Length: 2 },
+                   "the one joined by hand stays first, and each record comes whole");
+            Expect(SavedNetworks.Copy(records, folder, "{BEFORE}", "{NOW}") == 0 && SavedNetworks.HasOwn(records, "{NOW}"),
+                   "a second time there is nothing to do");
+            Expect(SavedNetworks.Copy(records, folder, "{BEFORE}", "{FRESH}") == 3
+                   && SavedNetworks.Missing(records, folder, "{BEFORE}", "{FRESH}").Count == 0,
+                   "an adapter with nothing yet gets them all");
+        }
+        finally
+        {
+            Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(branch, throwOnMissingSubKey: false);
+        }
+    }
+
+    /// <summary>What a card switch leaves behind is cleared, and nothing that is still needed.</summary>
+    private static void Tidying(string folder)
+    {
+        if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+        var branch = $@"Software\axdrop-tidy-{Environment.ProcessId}";
+        using var root = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(branch);
+        try
+        {
+            const string net = @"\{4D36E972-E325-11CE-BFC1-08002BE10318}";
+            const string classes = @"SYSTEM\CurrentControlSet\Control\Class" + net;
+            const string tcpip = @"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces";
+            string Id(char digit) => "{" + new string(digit, 8) + "-0000-0000-0000-000000000000}";
+            string now = Id('1'), old = Id('2'), precious = Id('3'), ghostly = Id('4'), other = Id('5');
+            var ghost = Leftovers.VirtualPrefix + "4&1&0&11";
+            void Set(string path, string name, string value)
+            {
+                using var key = root.CreateSubKey(path);
+                key.SetValue(name, value);
+            }
+            bool Exists(string path)
+            {
+                using var key = root.OpenSubKey(path);
+                return key is not null;
+            }
+            void Adapter(string adapter, params string[] networks)
+            {
+                Directory.CreateDirectory(Path.Combine(folder, adapter));
+                var ids = new List<string>();
+                foreach (var network in networks)
+                {
+                    var id = "{" + network + "}";
+                    ids.Add(id);
+                    File.WriteAllText(Path.Combine(folder, adapter, id + ".xml"), $"<WLANProfile><name>{network}</name></WLANProfile>");
+                }
+                using var key = root.CreateSubKey($@"{SavedNetworks.Records}\{adapter}");
+                key.SetValue("ProfileList", ids.ToArray(), Microsoft.Win32.RegistryValueKind.MultiString);
+                Set($@"{tcpip}\{adapter}", "x", "y");
+            }
+            Adapter(now, "school", "dorm");
+            Adapter(old, "school");
+            Adapter(precious, "school", "lab");
+            Adapter(other, "dorm");
+            Set($@"{classes}\0001", "NetCfgInstanceId", now);
+            Set($@"{classes}\0002", "NetCfgInstanceId", ghostly);
+            Set($@"{classes}\0003", "NetCfgInstanceId", other);
+            Set($@"SYSTEM\CurrentControlSet\Enum\{ghost}", "Driver", "{4D36E972-E325-11CE-BFC1-08002BE10318}\\0002");
+            Set($@"{tcpip}\{ghostly}", "x", "y");
+
+            var removed = new List<string>();
+            var cleared = Leftovers.Clean(root, folder, now, [ghost], id =>
+            {
+                removed.Add(id);
+                root.DeleteSubKeyTree($@"{classes}\0002");
+            });
+            Expect(removed is [var one] && one == ghost && cleared is { Devices: 1, Adapters: 2, Failed: 0 },
+                   $"the hidden device is removed, and the two adapters nobody has are forgotten ({cleared})");
+            Expect(!Exists($@"{SavedNetworks.Records}\{old}") && !Exists($@"{tcpip}\{old}") && !Exists($@"{tcpip}\{ghostly}")
+                   && !Directory.Exists(Path.Combine(folder, old)), "their records, settings and files are gone");
+            Expect(Exists($@"{SavedNetworks.Records}\{precious}") && Directory.Exists(Path.Combine(folder, precious)),
+                   "an adapter holding a network the current one lacks is kept");
+            Expect(Exists($@"{SavedNetworks.Records}\{now}") && Exists($@"{SavedNetworks.Records}\{other}"),
+                   "the current adapter and one a device still has are left alone");
+            Expect(Leftovers.Clean(root, folder, Id('9'), [], _ => { }) is { Adapters: 0 } && Exists($@"{SavedNetworks.Records}\{precious}"),
+                   "while the current adapter has no networks yet, nothing is forgotten");
+            Expect(Leftovers.GhostsFrom($"<PnpUtil><Device InstanceId=\"{System.Security.SecurityElement.Escape(ghost)}\"/>"
+                                        + "<Device InstanceId=\"ROOT\\NET\\0000\"/></PnpUtil>") is [var found] && found == ghost,
+                   "only the Wi-Fi Direct devices are taken for ghosts");
+        }
+        finally
+        {
+            Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(branch, throwOnMissingSubKey: false);
+        }
+        // The WLAN API's structures, against this PC: it answers, on a network or not.
+        var asked = Wlan.Current();
+        Expect(asked is null || asked.Profile.Length is > 0 and < 256, "Windows says which saved network is in use");
+        // netsh names the same access point, so the address is read from the right place.
+        using var netsh = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("netsh.exe", "wlan show interfaces")
+        {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true,
+        })!;
+        var shown = System.Text.RegularExpressions.Regex.Match(netsh.StandardOutput.ReadToEnd(), @"BSSID\s*:\s*([0-9a-f]{2}(:[0-9a-f]{2}){5})");
+        netsh.WaitForExit();
+        Expect(asked is null || !shown.Success
+               || Convert.ToHexString(asked.AccessPoint).Equals(shown.Groups[1].Value.Replace(":", ""), StringComparison.OrdinalIgnoreCase),
+               "and which access point of it, as netsh names it");
+        Expect(asked is null || Wlan.Hears(asked.Adapter, asked.AccessPoint),
+               "and that access point is among those heard");
+    }
+
+    /// <summary>The borrowing service's decisions: Windows keeps the card until an iPhone needs it.</summary>
+    private static void Borrowing()
+    {
+        var now = new DateTime(2026, 12, 14, 12, 0, 0, DateTimeKind.Utc);
+        var wanted = new LinkWanted(false);
+        var appRuns = true;
+        var programs = new ScriptedPrograms();
+        var card = new ScriptedCard();
+        LinkStatus last = new("none");
+        var service = new BorrowService(programs, card, @"C:\stand-in\axprobe.inf",
+                                        () => wanted = appRuns ? wanted with { Alive = now } : wanted,
+                                        status => last = status, now: () => now);
+        void Run(double seconds)
+        {
+            for (var elapsed = 0.0; elapsed < seconds; elapsed += 0.2)
+            {
+                now = now.AddSeconds(0.2);
+                service.Tick();
+            }
+        }
+        void Hears(int dbm) => programs.Watchers[^1].Says($"AIRDROP {dbm}");
+        int Takes() => card.Calls.Count(call => call.StartsWith("take", StringComparison.Ordinal));
+        void Ready()
+        {
+            programs.Radios[^1].Says("RADIO_READY");
+            Run(1);
+        }
+
+        Run(2);
+        Expect(programs.Radios.Count == 1 && programs.Watchers.Count == 0 && card.Calls.Count == 0 && last.State == LinkStates.Off,
+               $"off: the memory is held, the card stays with Windows ({last.State})");
+        wanted = wanted with { On = true };
+        Run(2);
+        Expect(programs.Watchers.Count == 1 && card.Calls.Count == 0 && last.State == LinkStates.Armed,
+               $"on: it listens for an iPhone, the card stays with Windows ({last.State})");
+        Hears(-85);
+        Run(1);
+        Expect(Takes() == 0, "a phone too far away changes nothing");
+
+        // A photo from the iPhone.
+        Hears(-45);
+        Run(1);
+        Expect(Takes() == 1 && last.State == LinkStates.Taking && programs.Awdls.Count == 0, "a phone opens AirDrop: the card is borrowed");
+        Ready();
+        Expect(programs.Awdls.Count == 1 && last.State == LinkStates.Ready, $"the card is ready: AirDrop starts ({last.State})");
+        wanted = wanted with { Busy = true };
+        Run(60);
+        Expect(card.Now == CardHolder.Axdrop, "a transfer under way keeps the card");
+        var stoppedFirst = false;
+        card.OnGiveBack = () => stoppedFirst = programs.Awdls[^1].Stopped && !programs.Radios[0].Stopped;
+        wanted = wanted with { Busy = false, Done = 1 };
+        Hears(-45);
+        Run(4);
+        Expect(card.Now == CardHolder.Wifi && stoppedFirst && programs.Radios.Count == 1,
+               "the file is in: AirDrop is stopped, the radio program lets the card go and stays");
+        Hears(-45);
+        Run(3);
+        Hears(-45);
+        Run(3);
+        Expect(Takes() == 1 && last.State == LinkStates.Armed, $"the sheet still open on the phone is not a new request ({last.State})");
+        Run(6);
+        Hears(-60);
+        Run(1);
+        Expect(Takes() == 2, "AirDrop opened again: borrowed again");
+
+        // Nothing is sent, and the phone goes away.
+        Ready();
+        Run(25);
+        Expect(card.Now == CardHolder.Wifi, "nothing sent and the phone gone: the card goes back");
+        Run(8);
+        Hears(-62);
+        Run(1);
+        Expect(Takes() == 2, "after a borrowing for nothing, a phone farther off is left alone for a while");
+        Hears(-50);
+        Run(1);
+        Expect(Takes() == 3, "a phone right by the PC is not");
+
+        // The radio program's own count of frames says a file is moving.
+        Ready();
+        for (var report = 1; report <= 8; report++)
+        {
+            programs.Radios[^1].Says($"[radio] alinan 900, iletilen {report * 400}, kaybedilen 0");
+            Run(5);
+        }
+        Expect(card.Now == CardHolder.Axdrop, "frames keep arriving: the card is kept");
+        Run(30);
+        Expect(card.Now == CardHolder.Wifi, "they stop: it goes back");
+
+        // Sending: asked for from the window.
+        Run(6);
+        wanted = wanted with { Send = 1 };
+        Run(1);
+        Ready();
+        Run(60);
+        Expect(card.Now == CardHolder.Axdrop, "asked to send: the card is borrowed and waits for a phone to be picked");
+        programs.Awdls[^1].OnStop = null;
+        var radios = programs.Radios.Count;
+        Run(35);
+        Expect(card.Now == CardHolder.Wifi, "nobody picked: it goes back");
+        Run(2);
+        Expect(programs.Radios.Count == radios + 1 && programs.Radios[radios - 1].Stopped,
+               "a radio program that does not let the card go is ended and started again");
+
+        // Nothing without the window, which is what receives.
+        appRuns = false;
+        Run(25);
+        var before = Takes();
+        Run(3);
+        Expect(Takes() == before && programs.Watchers[^1].Stopped && last.State == LinkStates.Off,
+               $"the app is gone: no listening, no borrowing ({last.State})");
+        appRuns = true;
+        Run(3);
+        Expect(last.State == LinkStates.Armed, "the app is back: listening again");
+
+        // Never longer than the limit.
+        wanted = wanted with { Send = 2 };
+        Run(1);
+        Ready();
+        wanted = wanted with { Busy = true };
+        Run(BorrowService.Longest.TotalSeconds + 2);
+        Expect(card.Now == CardHolder.Wifi, "a transfer that never ends does not keep the internet away for good");
+        wanted = wanted with { Busy = false };
+
+        // The card does not get ready; then it cannot be given back.
+        Run(8);
+        wanted = wanted with { Send = 3 };
+        Run(65);
+        Expect(card.Now == CardHolder.Wifi && last.State == LinkStates.Waiting && last.Reason == "card",
+               $"not ready in a minute: given back, and it waits ({last.Reason})");
+        wanted = wanted with { Retry = 1 };
+        Run(2);
+        wanted = wanted with { Send = 4 };
+        card.GiveBackFails = "no";
+        Run(65);
+        Expect(last.State == LinkStates.WifiLeftOff, $"it cannot be given back: said so ({last.State})");
+        card.GiveBackFails = null;
+        Run(65);
+        Expect(card.Now == CardHolder.Wifi, "and it is tried again");
+
+        // The PC sleeps while the card is borrowed; the service stops.
+        wanted = wanted with { Retry = 2 };
+        Run(3);
+        wanted = wanted with { Send = 5 };
+        Run(1);
+        Ready();
+        now = now.AddMinutes(20);
+        Run(1);
+        Expect(card.Now == CardHolder.Wifi, "after sleep the card is Windows' again");
+        Run(3);
+        wanted = wanted with { Send = 6 };
+        Run(1);
+        service.Close();
+        Expect(card.Now == CardHolder.Wifi && programs.Radios[^1].Stopped && last.State == LinkStates.Off,
+               "closing the service gives Wi-Fi back");
+    }
+
+    /// <summary>How the window reads the service, and what it asks of it.</summary>
+    private static void ServiceWindow(Application app, string folder)
+    {
+        Directory.CreateDirectory(folder);
+        var status = Path.Combine(folder, LinkStatus.FileName);
+        var wantedPath = Path.Combine(folder, "link.json");
+        File.Delete(status);
+        File.Delete(wantedPath);
+        Expect(LinkWanted.TryRead(wantedPath) is { On: false }, "no request yet: nothing is wanted");
+        using (new FileStream(wantedPath, FileMode.Create, FileAccess.Write, FileShare.None))
+            Expect(LinkWanted.TryRead(wantedPath) is null, "a request being written is not taken for a refusal");
+        File.Delete(wantedPath);
+        var now = DateTime.UtcNow;
+        var started = 0;
+        var card = new ScriptedCard();
+        var control = new LinkControl(null, card, status, wantedPath, () => started++, () => now);
+        void Say(string state, string reason = "", bool shared = true, bool? bluetooth = true, DateTime? retry = null)
+        {
+            new LinkStatus(state, reason, 6, shared, false, bluetooth, retry) { Beat = now }.Write(status);
+            control.Look();
+        }
+
+        Expect(control.Phase == RadioPhase.Off && !control.Wanted && control.KeepsWifi, "before the service says anything: off");
+        control.Start();
+        Expect(LinkWanted.Read(wantedPath) is { On: true, Retry: 0 } && control.Phase == RadioPhase.Starting && started == 1,
+               "turned on with no service answering: it is written down and the service is started");
+        Say(LinkStates.Armed);
+        Expect(control.Phase == RadioPhase.Off && control.Armed, "waiting for a phone: ready, with the internet untouched");
+        control.Reach();
+        control.Transfers(busy: true, finished: false);
+        control.Transfers(busy: false, finished: true);
+        Expect(LinkWanted.Read(wantedPath) is { On: true, Send: 1, Busy: false, Done: 1 } && LinkWanted.Read(wantedPath).Alive == now,
+               "sending, and a finished transfer, are written for the service");
+        Say(LinkStates.Ready);
+        Expect(control.Phase == RadioPhase.Running && control.NetworkLine.Contains("paused"),
+               $"the card is borrowed: \"{control.NetworkLine}\"");
+        Say(LinkStates.Taking);
+        Expect(control.Phase == RadioPhase.TakingCard, "the card is moving");
+        Say(LinkStates.Online);
+        Expect(control.Phase == RadioPhase.Running && control.NetworkLine.Contains("carries on"),
+               $"online on a shared channel: \"{control.NetworkLine}\"");
+        Say(LinkStates.Online, shared: false, bluetooth: false);
+        Expect(control.Warning.Contains("Bluetooth is off") && control.NetworkLine.Contains("pauses it briefly"),
+               "split and Bluetooth off: it says what that costs");
+        Say(LinkStates.Waiting, "wrong password", retry: now.AddMinutes(5));
+        Expect(control.Phase == RadioPhase.Failed && control.LastLine.StartsWith("The saved password did not work.", StringComparison.Ordinal)
+               && control.LastLine.Contains("about 5 min"), $"why it waits: \"{control.LastLine}\"");
+        control.Start();
+        Expect(LinkWanted.Read(wantedPath) is { On: true, Retry: 1 }, "try again: the service is told to try now");
+        control.Retire();
+        Expect(LinkWanted.Read(wantedPath) is { On: false } && !control.Wanted, "quitting: nothing goes on without the app");
+        Say(LinkStates.Releasing);
+        Expect(control.Phase == RadioPhase.GivingBack, "while the card goes back, the app waits");
+        Say(LinkStates.Off);
+        Expect(control.Phase == RadioPhase.Off, "off");
+
+        control.Start();
+        now = now.AddSeconds(45);
+        card.Now = CardHolder.Axdrop;
+        control.Look();
+        Expect(control.Phase == RadioPhase.WifiLeftOff, "the service died holding the card: Wi-Fi is said to be off");
+        card.Now = CardHolder.Wifi;
+        control.Look();
+        Expect(control.Phase == RadioPhase.Failed && control.LastLine.Contains("does not start") && started > 1,
+               $"it does not come back: \"{control.LastLine}\"");
+
+        // The window with the service behind it.
+        var world = Stage.NewWorld(app.Dispatcher);
+        world.Radio.KeepsWifi = true;
+        world.Radio.SwapsCard = true;
+        var view = Show(world);
+        var model = world.Model;
+        Expect(model.SwitchLabel == "AirDrop" && model.PanelTitle == "AirDrop is off" && model.PanelActionLabel == "Turn AirDrop on"
+               && !model.PanelAsksWindows && model.PanelBody.Contains("pauses only during a transfer"),
+               $"off, installed: \"{model.PanelBody}\"");
+        var saved = 0;
+        world.Settings.Save = () => saved++;
+        Expect(Press(view, "AirDrop") && world.Radio.Starts == 1 && world.Settings.On && model.RadioOn,
+               "the switch turns AirDrop on and remembers it");
+        world.Radio.Become(RadioPhase.Failed, "The Wi-Fi connection was lost.");
+        Expect(model.RadioOn && model.PanelTitle == "AirDrop is not on right now"
+               && model.PanelBody == "The Wi-Fi connection was lost. Your internet is not affected.",
+               $"a failed try keeps the switch on and says the internet is fine: \"{model.PanelBody}\"");
+        Expect(Press(view, "AirDrop") && !world.Settings.On && !model.RadioOn && saved == 1, "the switch off is remembered too");
+        world.Radio.NetworkLine = "Internet on.";
+        world.Radio.Warning = "Bluetooth is off.";
+        world.Radio.Become(RadioPhase.Running);
+        world.Engine.Say(new { @event = "link", up = true });
+        world.Engine.Say(new { @event = "receiving", on = true });
+        Expect(model.NetworkLine == "Internet on." && model.Notices.Contains("Bluetooth is off.")
+               && model.NobodyTitle == "Ready to receive" && model.NobodyBody.Contains("STUDY-PC"),
+               $"on: the header says the internet is on, and the empty table says what to do: \"{model.NobodyBody}\"");
+
+        world.Desk.Opened.Clear();
+        world.Settings.OpenArrivals = true;
+        var shelf = Path.Combine(Path.GetTempPath(), "axdrop-check-files");
+        Directory.CreateDirectory(shelf);
+        world.Engine.Say(Ask("r1", "Stand-in iPhone", "iPhone14,2", waits: false));
+        world.Engine.Say(new { @event = "stored", id = "r1", folder = shelf, names = new[] { "IMG_9.jpg" } });
+        Expect(world.Desk.Opened.Contains("open " + Path.Combine(shelf, "IMG_9.jpg")), "with the setting on, a photo opens as it arrives");
+        world.Desk.Opened.Clear();
+        world.Engine.Say(Ask("r2", "Stand-in iPhone", "iPhone14,2", waits: false));
+        world.Engine.Say(new { @event = "stored", id = "r2", folder = shelf, names = new[] { "setup.exe" } });
+        Expect(world.Desk.Opened.Count == 0, "but nothing that could run ever opens by itself");
+        model.StartWithWindows = true;
+        Expect(world.Desk.StartsWithWindows && model.StartWithWindows && model.IsInstalled, "start with Windows is set on the desk");
+        File.Delete(status);
+        File.Delete(wantedPath);
+    }
+
+    /// <summary>The same screens in Turkish.</summary>
+    private static void Turkish(Application app)
+    {
+        L.Turkish = true;
+        try
+        {
+            var world = Stage.NewWorld(app.Dispatcher);
+            world.Radio.KeepsWifi = true;
+            var model = world.Model;
+            Expect(model.PanelTitle == "AirDrop kapalı" && model.PanelActionLabel == "AirDrop'u aç",
+                   $"Turkish, off: \"{model.PanelTitle}\" / \"{model.PanelActionLabel}\"");
+            world.Engine.Say(new { @event = "link", up = true });
+            world.Engine.Say(Ask("r1", "iPhone'um", "iPhone14,2"));
+            Expect(model.Incoming[0].Headline == "iPhone'um sana bir fotoğraf göndermek istiyor"
+                   && model.Incoming[0].AlwaysLabel == "iPhone'um cihazını hep kabul et",
+                   $"Turkish request: \"{model.Incoming[0].Headline}\"");
+            Expect(Words.Things(["a.jpg", "b.heic"]) == "2 fotoğraf" && Words.Things(["a.mov", "b.jpg"]) == "2 fotoğraf ve video"
+                   && Words.Things([], 2) == "2 bağlantı" && Words.Progress(0.5, 2 * 1024 * 1024) == "2,0 MB içinde %50",
+                   "Turkish counts and progress");
+            Expect(LinkControl.Why("wrong password") == "Kayıtlı Wi-Fi şifresi kabul edilmedi.", "Turkish reasons");
+        }
+        finally
+        {
+            L.Turkish = false;
+        }
     }
 
     /// <summary>Another copy of axdrop in the middle of moving the card.</summary>

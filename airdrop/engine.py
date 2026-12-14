@@ -30,7 +30,7 @@ import sender
 import transfer
 
 PROTOCOL = 1
-LINK_POLL_SECONDS = 1
+LINK_POLL_SECONDS = 0.25
 # A receiver that has not been announced for this long has left.
 PEER_SILENCE_SECONDS = 20
 # How often a receiver that gave no name yet is asked again, and how often
@@ -144,7 +144,7 @@ class Incoming(receiver.Watcher):
         self.events.say('answered', id=accepted.key, how=how)
         if how != 'accepted':
             return None
-        if not links:
+        if not links and not receiver.only_items(ask):
             due = threading.Timer(UPLOAD_DUE_SECONDS, self._overdue, [accepted])
             due.daemon = True
             due.start()

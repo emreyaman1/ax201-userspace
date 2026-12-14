@@ -46,6 +46,12 @@ public sealed class ScriptedRadio : IRadio
     public string LogFolder => Path.GetTempPath();
     public bool FromSource { get; set; } = true;
     public bool SwapsCard { get; set; }
+    public bool KeepsWifi { get; set; }
+    public bool Wanted { get; set; }
+    public string NetworkLine { get; set; } = "";
+    public string Warning { get; set; } = "";
+    public int Retirements { get; private set; }
+    public void Retire() => Retirements++;
     public event Action? Changed;
     public int Starts { get; private set; }
     public int GiveBacks { get; private set; }
@@ -59,13 +65,18 @@ public sealed class ScriptedRadio : IRadio
     public void Start()
     {
         Starts++;
+        Wanted = true;
         Become(RadioPhase.Starting);
     }
 
     /// <summary>Off at once, or, like the real radio, Stopping until told what came of it.</summary>
     public bool StopsAtOnce { get; set; } = true;
 
-    public void Stop() => Become(StopsAtOnce ? RadioPhase.Off : RadioPhase.Stopping);
+    public void Stop()
+    {
+        Wanted = false;
+        Become(StopsAtOnce ? RadioPhase.Off : RadioPhase.Stopping);
+    }
 
     public void Linked(bool up)
     {
@@ -115,6 +126,115 @@ public sealed class ScriptedCard : ICard
     }
 }
 
+/// <summary>One of the link's programs, saying what a check tells it to and keeping what it was told.</summary>
+public sealed class ScriptedProgram : ILineProgram
+{
+    private readonly Queue<string> _says = new();
+    public List<string> Told { get; } = [];
+    public bool Running { get; set; } = true;
+    public bool Stopped { get; private set; }
+    /// <summary>Says "@alive" with every reading, as the link program does while it works.</summary>
+    public bool Alive { get; set; }
+    /// <summary>How it answers what it is told.</summary>
+    public Action<ScriptedProgram, string>? Answers { get; set; }
+
+    public void Says(params string[] lines)
+    {
+        foreach (var line in lines) _says.Enqueue(line);
+    }
+
+    /// <summary>Said with the reading after the next one.</summary>
+    public List<string> Later { get; } = [];
+    public Action? OnStop { get; set; }
+
+    public IReadOnlyList<string> Take()
+    {
+        var lines = _says.ToList();
+        _says.Clear();
+        Says([.. Later]);
+        Later.Clear();
+        if (Alive && Running) lines.Add("@alive");
+        return lines;
+    }
+
+    public void Say(string line)
+    {
+        Told.Add(line);
+        Answers?.Invoke(this, line);
+    }
+
+    public void Stop(TimeSpan patience)
+    {
+        OnStop?.Invoke();
+        Stopped = true;
+        Running = false;
+    }
+}
+
+/// <summary>The link's programs, made on paper.</summary>
+public sealed class ScriptedPrograms : IPrograms, IBorrowPrograms
+{
+    /// <summary>The radio programs of the borrowing service.</summary>
+    public List<ScriptedProgram> Radios { get; } = [];
+
+    public ILineProgram StartRadio()
+    {
+        var radio = new ScriptedProgram();
+        radio.Says("MEMORY_READY");
+        Radios.Add(radio);
+        return radio;
+    }
+
+    public List<ScriptedProgram> Links { get; } = [];
+    public List<ScriptedProgram> Awdls { get; } = [];
+    public List<ScriptedProgram> Watchers { get; } = [];
+    /// <summary>What Windows is on, as the link program reports it.</summary>
+    public string Network { get; set; } = "@network ok open 6";
+    /// <summary>Whether a "connect" gets online, and with which channel use.</summary>
+    public string? Online { get; set; } = "@state online 6 shared open";
+
+    public ILineProgram StartLink()
+    {
+        var link = new ScriptedProgram
+        {
+            Alive = true,
+            Answers = (me, told) =>
+            {
+                if (told == "network") me.Says(Network);
+                else if (told == "connect") me.Says(Online is null ? ["@state connecting scanning"] : ["@state connecting scanning", Online]);
+                else if (told == "release") me.Says("@state released");
+            },
+        };
+        link.Says("@memory ready");
+        Links.Add(link);
+        return link;
+    }
+
+    public ILineProgram StartAwdl()
+    {
+        var awdl = new ScriptedProgram();
+        // As fwboot --stay does: once AirDrop has left it lets the card go, and holds the memory again after.
+        if (Radios.Count > 0)
+        {
+            var radio = Radios[^1];
+            awdl.OnStop = () =>
+            {
+                radio.Says("RADIO_RELEASED");
+                radio.Later.Add("MEMORY_READY");
+            };
+        }
+        Awdls.Add(awdl);
+        return awdl;
+    }
+
+    public ILineProgram StartWatcher()
+    {
+        var watcher = new ScriptedProgram();
+        Watchers.Add(watcher);
+        return watcher;
+    }
+}
+
 /// <summary>Windows with the dialogs answered in advance and nothing opened.</summary>
 public sealed class ScriptedDesk(Dispatcher dispatcher) : IDesk
 {
@@ -122,10 +242,17 @@ public sealed class ScriptedDesk(Dispatcher dispatcher) : IDesk
     public string? PickedFolder { get; set; }
     public List<string> Opened { get; } = [];
     public double Now { get; set; }
+    public bool StartsWithWindows { get; set; }
 
     public IReadOnlyList<string> PickFiles() => Picked;
     public string? PickFolder(string from) => PickedFolder;
     public IReadOnlyList<string> ClipboardFiles() => Picked;
+    public List<string> Copied { get; } = [];
+    public bool Copy(string text)
+    {
+        Copied.Add(text);
+        return true;
+    }
     public void Open(string path) => Opened.Add("open " + path);
     public void Reveal(string path) => Opened.Add("reveal " + path);
     public Task<ImageSource?> Thumbnail(string path) => Thumbnails.Load(path);
@@ -182,6 +309,8 @@ public static class Stage
         }
         var folder = Directory.CreateDirectory(args[0]).FullName;
         var only = args.Skip(1).ToHashSet();
+        // "tr" draws the Turkish words; otherwise the screens are drawn in English.
+        L.Turkish = only.Remove("tr");
         var app = new Application();
         var theme = Program.Dress(app);
         Motion.Reduced = true;
@@ -307,6 +436,47 @@ public static class Stage
             RadioPhase.Failed, "radio: could not get 6 locked 2 MiB blocks below 4 GiB"));
         yield return ("radio-refused", world => world.Radio.Become(RadioPhase.Refused));
         yield return ("radio-off-installed", world => world.Radio.SwapsCard = true);
+        // The installed copy with the service, which keeps the internet on.
+        void Service(World world) => (world.Radio.KeepsWifi, world.Radio.SwapsCard) = (true, true);
+        yield return ("service-off", world =>
+        {
+            Service(world);
+            world.Radio.Become(RadioPhase.Off);
+        });
+        yield return ("service-ready", world =>
+        {
+            Service(world);
+            world.Radio.Wanted = true;
+            world.Radio.NetworkLine = LinkControlLines.Shared;
+            world.Radio.Become(RadioPhase.Running);
+            Up(world);
+        });
+        yield return ("service-failed", world =>
+        {
+            Service(world);
+            world.Radio.Wanted = true;
+            world.Radio.Become(RadioPhase.Failed, LinkControl.Why("wrong password"));
+        });
+        yield return ("service-incoming", world =>
+        {
+            Service(world);
+            world.Radio.Wanted = true;
+            world.Radio.NetworkLine = LinkControlLines.Shared;
+            world.Radio.Warning = "";
+            world.Radio.Become(RadioPhase.Running);
+            Up(world);
+            Asked(world, waits: true);
+        });
+        yield return ("service-settings", world =>
+        {
+            Service(world);
+            world.Radio.Wanted = true;
+            world.Radio.NetworkLine = LinkControlLines.Shared;
+            world.Radio.Become(RadioPhase.Running);
+            Up(world);
+            world.Desk.StartsWithWindows = true;
+            world.Model.SettingsOpen = true;
+        });
         yield return ("radio-taking", world =>
         {
             world.Radio.SwapsCard = true;

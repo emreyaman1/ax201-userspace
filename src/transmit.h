@@ -74,9 +74,11 @@ static BOOL EnableTransmitQueue(const BOOT *boot, const FW_IMAGE *fw)
 #define RATE_OFDM_6M    ((1u << 14) | (1u << 8) | 0u)
 
 /* Puts one 802.11 frame (without its checksum) on the queue. With `wait` it
- * also waits for the firmware's verdict. FALSE if it could not be queued. */
-static BOOL SendFrame(const BOOT *boot, const UCHAR *frame, ULONG length,
-                      ULONG rate, BOOL wait)
+ * also waits for the firmware's verdict. With `protect` the card encrypts it
+ * with the key installed for the queue's station (its Protected bit is set in
+ * the frame). FALSE if it could not be queued. */
+static BOOL SendFrameKeyed(const BOOT *boot, const UCHAR *frame, ULONG length,
+                           ULONG rate, BOOL wait, BOOL protect)
 {
     ULONG header = FrameHeaderLength(frame, length);
     ULONG pad, body_length, index, slot_index;
@@ -90,7 +92,13 @@ static BOOL SendFrame(const BOOT *boot, const UCHAR *frame, ULONG length,
     /* Do not run ahead of the firmware: slots are reused after a while. */
     end = Microseconds() + 200000;
     while (g_tx.sent - g_tx.completed >= TX_DATA_SLOTS - 16) {
-        if (!Pump(boot) || Microseconds() > end) {
+        if (!Pump(boot)) {
+            return FALSE;
+        }
+        if (Microseconds() > end) {
+            /* A report that never came would block sending for good: take the
+             * older frames as done, as 200 ms is far longer than they need. */
+            g_tx.completed = g_tx.sent - (TX_DATA_SLOTS - 32);
             return FALSE;
         }
         Sleep(1);
@@ -111,9 +119,9 @@ static BOOL SendFrame(const BOOT *boot, const UCHAR *frame, ULONG length,
     *(USHORT *)(slot + 4) = (USHORT)length;
     *(USHORT *)(slot + 6) = (USHORT)(((header / 2) & 0x1f) << 8 |
                                      (pad ? (1u << 13) : 0));
-    /* Use this rate, no encryption; with rate 0 the firmware chooses the rate
-     * (rate control, station.h) and only the encryption flag is set. */
-    *(ULONG *)(slot + 8) = rate != 0 ? (1 | 2) : 2;
+    /* Use this rate (bit 0) unless it is 0: then the firmware chooses (rate
+     * control, station.h). Bit 1: do not encrypt. */
+    *(ULONG *)(slot + 8) = (rate != 0 ? 1 : 0) | (protect ? 0 : 2);
     *(ULONG *)(slot + 20) = rate;
     memcpy(slot + 24, frame, header);
     memcpy(body, frame + header, body_length);
@@ -161,6 +169,13 @@ static BOOL SendFrame(const BOOT *boot, const UCHAR *frame, ULONG length,
         g_tx.failed++;
     }
     return TRUE;
+}
+
+/* The same, never encrypted. */
+static BOOL SendFrame(const BOOT *boot, const UCHAR *frame, ULONG length,
+                      ULONG rate, BOOL wait)
+{
+    return SendFrameKeyed(boot, frame, length, rate, wait, FALSE);
 }
 
 /* A probe request, the "is any network here?" frame. */

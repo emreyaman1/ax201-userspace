@@ -35,6 +35,9 @@ $AdminsSid     = '*S-1-5-32-544'
 $GiveBackFlag  = '--give-wifi-back'
 $LogFolder     = Join-Path $DataFolder 'logs'
 $StartupTask   = 'AXDrop Wi-Fi'
+$ServiceTask   = 'AXDrop Service'
+$StopSignal    = 'Global\axdrop-service-stop'
+$RunKey        = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 
 function Step([string]$what, [scriptblock]$do) {
   if ($DryRun) { "  would: $what"; return }
@@ -87,7 +90,7 @@ $me = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]:
 if (-not $DryRun -and -not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
   throw 'This needs administrator rights. Start uninstall.cmd, which asks Windows for them.'
 }
-$Programs = 'axdrop', 'awdld', 'fwboot'
+$Programs = 'axdrop', 'awdld', 'fwboot', 'blewatch'
 $running = [bool](Get-Process $Programs -ErrorAction SilentlyContinue)
 
 "The Wi-Fi card now: $(Get-CardDriver)"
@@ -100,6 +103,17 @@ if (-not $Yes -and -not $DryRun -and (Read-Host 'Take AXDrop off this PC? (y/n)'
 if ($running) {
   'The app'
   Step 'close it, and let it stop its radio' {
+    # The background service gives Wi-Fi back when it is told to stop.
+    try {
+      $signal = [Threading.EventWaitHandle]::OpenExisting($StopSignal)
+      [void]$signal.Set()
+      $signal.Dispose()
+    } catch { }
+    foreach ($second in 1..40) {
+      $service = Get-CimInstance Win32_Process -Filter "Name = 'axdrop.exe'" | Where-Object { $_.CommandLine -match '--service' }
+      if (-not $service) { break }
+      Start-Sleep -Seconds 1
+    }
     # The copy that runs the radio stops both programs when the window's process ends.
     Get-CimInstance Win32_Process -Filter "Name = 'axdrop.exe'" |
       Where-Object { $_.CommandLine -notmatch '--radio' } |
@@ -123,8 +137,10 @@ Step 'give the Wi-Fi card back, if AXDrop''s driver has it' {
     }
   }
 }
-Step 'remove the task that gives Wi-Fi back when Windows starts' {
+Step 'remove the tasks and the sign-in start' {
+  Unregister-ScheduledTask -TaskName $ServiceTask -Confirm:$false -ErrorAction SilentlyContinue
   Unregister-ScheduledTask -TaskName $StartupTask -Confirm:$false -ErrorAction SilentlyContinue
+  Remove-ItemProperty $RunKey -Name 'AXDrop' -ErrorAction SilentlyContinue
 }
 
 'Driver'

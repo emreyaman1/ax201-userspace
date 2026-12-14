@@ -311,8 +311,13 @@ public static class RadioSupervisor
     private static WaitHandle Waitable(Process process) =>
         new ManualResetEvent(false) { SafeWaitHandle = new SafeWaitHandle(process.Handle, ownsHandle: false) };
 
+    /// <summary>A job whose processes end with this one, however it ends.</summary>
+    internal static SafeFileHandle KillOnCloseJob() => Native.KillOnCloseJob();
+
+    internal static void AssignToJob(SafeFileHandle job, IntPtr process) => Native.AssignProcessToJobObject(job, process);
+
     /// <summary>Ctrl+C, which both daemons take as the cue to leave cleanly.</summary>
-    private static string Interrupt(Process process)
+    internal static string Interrupt(Process process)
     {
         if (!Native.AttachConsole(process.Id))
             return $"its console could not be joined (error {Marshal.GetLastWin32Error()})";

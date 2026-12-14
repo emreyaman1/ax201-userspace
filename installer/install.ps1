@@ -1,9 +1,9 @@
 # Installs AXDrop from the folder this script is in: copies it to Program Files,
 # fetches Intel's firmware for the Wi-Fi card, signs the driver with a
-# certificate made on this PC, lets AirDrop through the firewall, adds a startup
-# task that gives Wi-Fi back and a Start Menu entry. It leaves Wi-Fi alone: the
-# app's Radio switch takes the card and gives it back. uninstall.ps1 undoes all
-# of it.
+# certificate made on this PC, lets AirDrop through the firewall, adds the task
+# that runs the background service at sign-in and the one that gives Wi-Fi back
+# after a crash, starts the app at sign-in, and adds a Start Menu entry.
+# uninstall.ps1 undoes all of it.
 # -DryRun says what would be done and changes nothing. -Yes asks no questions.
 #
 # Based on the installer of winawdl (https://github.com/raph559/winawdl, MIT
@@ -28,6 +28,10 @@ $LogFolder     = Join-Path $env:ProgramData 'axdrop\logs'
 $DataFolder    = Join-Path $env:ProgramData 'axdrop'
 $GrantMarker   = Join-Path $DataFolder 'granted-lock-memory.txt'
 $StartupTask   = 'AXDrop Wi-Fi'
+# The background service (axdrop.exe --service); the app starts it by this name.
+$ServiceTask   = 'AXDrop Service'
+$StopSignal    = 'Global\axdrop-service-stop'
+$RunKey        = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 # The name the app looks for in the driver store (WifiCard.Signer).
 $CertSubject   = 'CN=axprobe driver (signed on this PC)'
 $TrustStores   = 'Root', 'TrustedPublisher'
@@ -141,6 +145,23 @@ function Set-LockMemoryRight([bool]$grant) {
   }
 }
 
+# Asks the service of an earlier install to give Wi-Fi back and end, then closes the app.
+function Stop-Axdrop {
+  try {
+    $signal = [Threading.EventWaitHandle]::OpenExisting($StopSignal)
+    [void]$signal.Set()
+    $signal.Dispose()
+  } catch { }
+  foreach ($second in 1..40) {
+    $running = Get-CimInstance Win32_Process -Filter "Name = 'axdrop.exe'" | Where-Object { $_.CommandLine -match '--service' }
+    if (-not $running) { break }
+    Start-Sleep -Seconds 1
+  }
+  Stop-ScheduledTask -TaskName $ServiceTask -ErrorAction SilentlyContinue
+  Get-Process axdrop -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+  Start-Sleep -Seconds 1
+}
+
 $Version = (Get-Content (Join-Path $Source 'VERSION') -TotalCount 1).Trim()
 "AXDrop $Version"
 if ($DryRun) { 'Dry run: nothing on this PC is changed.' }
@@ -156,10 +177,6 @@ if (-not (Get-WifiCard)) {
   "No Intel AX201 Wi-Fi card ($HardwareId) was found in this PC."
   'AXDrop drives that card and no other. Nothing was installed.'
   exit 1
-}
-$Programs = 'axdrop', 'awdld', 'fwboot'
-if (Get-Process axdrop -ErrorAction SilentlyContinue) {
-  throw 'AXDrop is running. Quit it from its icon in the notification area, then start again.'
 }
 
 $lacking = @(Get-Missing)
@@ -197,19 +214,26 @@ if ($needsRight) {
   '    policy: the radio program needs it for the card''s buffers. You sign out and in once after.'
 }
 "  let AirDrop through Windows Firewall, from link-local addresses only (TCP $ReceiverPort, UDP 5353)"
+'  add a task that runs AXDrop''s background service at sign-in, with administrator rights'
+'    (it takes the Wi-Fi card for AirDrop and gives it back), and start the app at sign-in'
 '  add a task that gives Wi-Fi back when Windows starts or someone signs in, if AXDrop'
 '    still has the card then'
 '  add AXDrop to the Start Menu and to the list of installed apps'
 ''
-'Wi-Fi stays as it is. The Radio switch in AXDrop takes the Wi-Fi card while the radio'
-'is on, and gives it back when the radio is turned off or AXDrop quits. A PC that has'
-'only Wi-Fi has no internet meanwhile.'
+'After this, AirDrop is ready whenever you are signed in. Windows keeps the Wi-Fi card and'
+'your network, of any kind. When an iPhone near this PC opens AirDrop, AXDrop borrows the'
+'card for that transfer and gives it back: the internet pauses for that time (about a'
+'minute in the first tries). The switch in AXDrop turns it off.'
 ''
 "The Wi-Fi card now: $(Get-CardDriver)"
 ''
 if (-not $Yes -and -not $DryRun -and (Read-Host 'Go ahead? (y/n)') -ne 'y') {
   'Nothing was changed.'
   exit 1
+}
+
+if (Get-Process axdrop -ErrorAction SilentlyContinue) {
+  Step 'close the AXDrop that is running (its Wi-Fi card goes back first)' { Stop-Axdrop }
 }
 
 'Files'
@@ -259,6 +283,13 @@ Step "put Intel's firmware in place and check it (SHA256 $($FirmwareHash.Substri
 'Driver'
 $driver = Join-Path $Target 'driver'
 $signed = 'axprobe.cat', 'axprobe.dll' | ForEach-Object { Join-Path $driver $_ }
+Step 'remove the driver package of an earlier install' {
+  # The card is back with its own driver by now; a package left here would be used again.
+  $store = [xml](pnputil /enum-drivers /format xml | Out-String)
+  foreach ($package in ($store.PnpUtil.Driver | Where-Object { $_.OriginalName -eq 'axprobe.inf' })) {
+    pnputil /delete-driver $package.DriverName /uninstall /force | Out-Null
+  }
+}
 Step 'forget the certificate of an earlier install' {
   foreach ($store in $TrustStores) {
     Get-ChildItem "Cert:\LocalMachine\$store" | Where-Object { $_.Subject -eq $CertSubject } | Remove-Item
@@ -316,6 +347,30 @@ Step 'a task that gives Wi-Fi back when Windows starts, if AXDrop still has the 
     -Settings $how -Description 'Gives the Wi-Fi card back to Windows if AXDrop''s radio had it when the PC stopped.' -Force | Out-Null
 }
 
+'Background service'
+Step 'a task that runs it at sign-in, which the app may also start without a permission prompt' {
+  $me = [Security.Principal.WindowsIdentity]::GetCurrent()
+  $action = New-ScheduledTaskAction -Execute (Join-Path $Target 'axdrop.exe') -Argument '--service' -WorkingDirectory $Target
+  $when = New-ScheduledTaskTrigger -AtLogOn -User $me.Name
+  $who = New-ScheduledTaskPrincipal -UserId $me.Name -LogonType Interactive -RunLevel Highest
+  $how = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) `
+    -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew -Priority 4
+  Register-ScheduledTask -TaskName $ServiceTask -TaskPath '\' -Action $action -Trigger $when -Principal $who `
+    -Settings $how -Description 'AXDrop: AirDrop beside the Wi-Fi connection. Takes the Wi-Fi card and gives it back.' -Force | Out-Null
+  # Let this account start it from the (unelevated) app: read and run, nothing more.
+  $scheduler = New-Object -ComObject Schedule.Service
+  $scheduler.Connect()
+  $task = $scheduler.GetFolder('\').GetTask($ServiceTask)
+  $descriptor = $task.GetSecurityDescriptor(0xF)
+  if ($descriptor -notmatch [regex]::Escape($me.User.Value)) {
+    $task.SetSecurityDescriptor($descriptor + "(A;;GRGX;;;$($me.User.Value))", 0)
+  }
+}
+Step 'start the app at sign-in, in the notification area (can be turned off in its settings)' {
+  New-Item $RunKey -Force | Out-Null
+  Set-ItemProperty $RunKey -Name 'AXDrop' -Value "`"$(Join-Path $Target 'axdrop.exe')`" --background"
+}
+
 'Start Menu'
 Step 'a shortcut, and an entry in the list of installed apps' {
   $link = (New-Object -ComObject WScript.Shell).CreateShortcut($Shortcut)
@@ -345,5 +400,14 @@ if ($DryRun) { 'Dry run done: nothing was changed.'; exit 0 }
 if ($needsRight) {
   'Sign out of Windows and sign in again once: only then does the new memory right count.'
 }
-'Installed. Start AXDrop from the Start Menu and turn its Radio switch on: Wi-Fi is off while the radio is on.'
+if (-not $needsRight) {
+  Step 'start the background service and open the app' {
+    Start-ScheduledTask -TaskName $ServiceTask
+    # Through Explorer, so that the app runs without administrator rights.
+    Start-Process explorer.exe -ArgumentList "`"$Shortcut`""
+  }
+  'Installed. AXDrop is open and turns AirDrop on; from now on it starts by itself when you sign in.'
+} else {
+  'Installed. After you sign in again, AirDrop starts by itself.'
+}
 "To take it off again: `"$(Join-Path $Target 'uninstall.cmd')`", or Installed apps in Settings."

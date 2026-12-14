@@ -102,13 +102,13 @@ public sealed class Desk(Dispatcher dispatcher) : IDesk
 
     public IReadOnlyList<string> PickFiles()
     {
-        var dialog = new OpenFileDialog { Multiselect = true, Title = "Choose files to send" };
+        var dialog = new OpenFileDialog { Multiselect = true, Title = L.T("Choose files to send", "Gönderilecek dosyaları seçin") };
         return dialog.ShowDialog() == true ? dialog.FileNames : [];
     }
 
     public string? PickFolder(string from)
     {
-        var dialog = new OpenFolderDialog { Title = "Save received files to", InitialDirectory = from };
+        var dialog = new OpenFolderDialog { Title = L.T("Save received files to", "Gelen dosyaların klasörü"), InitialDirectory = from };
         return dialog.ShowDialog() == true ? dialog.FolderName : null;
     }
 
@@ -125,6 +125,20 @@ public sealed class Desk(Dispatcher dispatcher) : IDesk
         }
     }
 
+    public bool Copy(string text)
+    {
+        try
+        {
+            // Kept after the app ends; Windows tries again while another program holds the clipboard.
+            Clipboard.SetDataObject(text, true);
+            return true;
+        }
+        catch (COMException)
+        {
+            return false;
+        }
+    }
+
     public void Open(string path)
     {
         try
@@ -138,6 +152,25 @@ public sealed class Desk(Dispatcher dispatcher) : IDesk
 
     public void Reveal(string path) =>
         Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true })?.Dispose();
+
+    /// <summary>The person's own list of programs Windows starts at sign-in.</summary>
+    private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string RunName = "AXDrop";
+
+    public bool StartsWithWindows
+    {
+        get
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(RunKey);
+            return key?.GetValue(RunName) is string;
+        }
+        set
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(RunKey);
+            if (value) key.SetValue(RunName, $"\"{Environment.ProcessPath}\" {Program.BackgroundFlag}");
+            else key.DeleteValue(RunName, throwOnMissingValue: false);
+        }
+    }
 
     public Task<ImageSource?> Thumbnail(string path) => Thumbnails.Load(path);
 

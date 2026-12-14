@@ -11,6 +11,7 @@
 #include <sddl.h>
 #include <mmsystem.h>
 #include "radio_link.h"
+#include "dot11.h"
 
 static HANDLE g_pipe = INVALID_HANDLE_VALUE;
 static BOOL g_client;
@@ -24,6 +25,15 @@ static volatile LONG g_stop;
  * channel. */
 static BOOL g_together, g_away, g_address_known;
 static BOOL g_exit_on_leave;  /* service mode: end when the client has gone */
+/* The long-running link (linkmode.h): the client is told AWDL's channel and may
+ * change its address at any time. */
+static BOOL g_link_mode;
+/* In link mode, told the channel the client asks for: 0 when nobody will be on
+ * AWDL's channel for a while. */
+static void (*g_on_channel)(int channel);
+/* Link mode: the station keeps the address it has (the card's own, for networks
+ * that know their devices) and does not take the AWDL program's. */
+static BOOL g_keep_address;
 static ULONG g_forwarded, g_filtered, g_sent_by_client, g_refused;
 
 static BOOL WINAPI OnBreak(DWORD type)
@@ -91,10 +101,6 @@ static void ForwardFrame(const UCHAR *frame, ULONG length, int dbm,
     out[3] = 0;
     out[4] = 0x22;                      /* present: flags, signal strength */
     out[5] = out[6] = out[7] = 0;
-    /* The card hands over every frame with its 4-byte checksum at the end
-     * (measured on AWDL frames: all 187 of them); the flag tells the client to
-     * remove it. */
-    out[8] = 0x10;
     out[9] = (UCHAR)(signed char)dbm;
     if (padded && header > 0 && length >= header + 2) {
         memcpy(out + 10, frame, header);
@@ -103,6 +109,10 @@ static void ForwardFrame(const UCHAR *frame, ULONG length, int dbm,
     } else {
         memcpy(out + 10, frame, length);
     }
+    /* A listening card hands over every frame with its 4-byte checksum at the
+     * end (measured on AWDL frames: all 187 of them), a station may not. The
+     * flag tells the client to remove it, so it is checked, not assumed. */
+    out[8] = D11HasFcs(out + 10, n) ? 0x10 : 0;
     SendToClient(RADIO_LINK_RX, out, 10 + n);
     g_forwarded++;
 }
@@ -128,7 +138,12 @@ static void HandleClientMessage(const BOOT *boot, USHORT type,
         break;
     }
     case RADIO_LINK_SET_ADDRESS:
-        if (length == 6 && g_together) {
+        if (length == 6 && g_link_mode) {
+            if (!g_keep_address) {
+                memcpy(g_own_address, payload, 6);  /* the link follows */
+            }
+            g_address_known = TRUE;
+        } else if (length == 6 && g_together) {
             /* The station is (or will be) on this address already. */
             if (g_address_known && memcmp(g_own_address, payload, 6) != 0) {
                 printf("UYARI: AWDL programi adresini degistirdi; onay calismaz.\n");
@@ -149,9 +164,19 @@ static void HandleClientMessage(const BOOT *boot, USHORT type,
             memcpy(g_bssid_filter, payload, 6);
         }
         break;
-    case RADIO_LINK_SET_CHANNEL:
-        printf("Istemci kanal degistirmek istedi; bu surum desteklemiyor.\n");
+    case RADIO_LINK_SET_CHANNEL: {
+        static BOOL told;
+
+        if (g_link_mode) {
+            if (g_on_channel && length >= 1) {
+                g_on_channel(payload[0]);
+            }
+        } else if (!told) {             /* asked many times a second */
+            told = TRUE;
+            printf("Istemci kanal degistirmek istedi; bu surum desteklemiyor.\n");
+        }
         break;
+    }
     default:
         break;
     }
@@ -208,7 +233,7 @@ static void TryAccept(void)
         return;
     }
     SetNamedPipeHandleState(g_pipe, &mode, NULL, NULL);
-    hello.channel = (UCHAR)g_channel;
+    hello.channel = (UCHAR)(g_link_mode ? 6 : g_channel);
     g_client = TRUE;
     g_had_client = TRUE;
     g_connected_at = Microseconds();

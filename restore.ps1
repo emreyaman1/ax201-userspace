@@ -9,6 +9,7 @@ if (-not $admin) {
     return
 }
 
+. "$PSScriptRoot\wifi-networks.ps1"
 $hardware = 'PCI\VEN_8086&DEV_43F0'
 $subject = 'CN=axprobe local test'
 
@@ -54,6 +55,7 @@ $left = @(Get-ChildItem Cert:\LocalMachine\Root, Cert:\LocalMachine\TrustedPubli
 Write-Host "Kalan deneme sertifikasi: $left"
 if ($adapter) {
     Write-Host "Wi-Fi karti geri geldi (surucu dosyasi: $(Get-CardInf (Get-Card)))."
+    Restore-Networks $adapter.InterfaceGuid
 } else {
     Write-Host 'UYARI: Wi-Fi karti geri gelmedi. Bilgisayari yeniden baslatin.'
     Write-Host 'Yine gelmezse Aygit Yoneticisi > Eylem > Donanim degisikliklerini tara.'

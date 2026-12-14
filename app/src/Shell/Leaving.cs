@@ -33,7 +33,8 @@ public sealed class Leaving(IRadio radio, Action shutdown, Action<string, Action
         else if (radio.Phase == RadioPhase.WifiLeftOff && !_told)
         {
             _told = true;
-            say("Wi-Fi is still off. Press here to give it back.", showProblem);
+            say(L.T("Wi-Fi is still off. Press here to give it back.", "Wi-Fi hâlâ kapalı. Geri vermek için buraya basın."),
+                showProblem);
         }
     }
 

@@ -12,6 +12,9 @@ public static class Words
 {
     private const double Kb = 1024, Mb = Kb * 1024, Gb = Mb * 1024;
     private static readonly CultureInfo English = CultureInfo.InvariantCulture;
+    private static readonly CultureInfo Turkish = CultureInfo.GetCultureInfo("tr-TR");
+    /// <summary>How figures are written: a decimal comma in Turkish.</summary>
+    private static CultureInfo Figures => L.Turkish ? Turkish : English;
 
     private static readonly HashSet<string> PhotoEndings = new(StringComparer.OrdinalIgnoreCase)
         { ".jpg", ".jpeg", ".png", ".heic", ".heif", ".gif", ".webp", ".bmp", ".tif", ".tiff" };
@@ -21,10 +24,10 @@ public static class Words
     /// <summary>Sizes in the units Windows uses, where a megabyte is 1024 kilobytes.</summary>
     public static string Size(long bytes) => bytes switch
     {
-        < 1024 => Count((int)bytes, "byte", "bytes"),
-        < (long)Mb => string.Create(English, $"{bytes / Kb:0} KB"),
-        < (long)Gb => string.Create(English, $"{bytes / Mb:0.0} MB"),
-        _ => string.Create(English, $"{bytes / Gb:0.00} GB"),
+        < 1024 => L.T(Count((int)bytes, "byte", "bytes"), $"{bytes} bayt"),
+        < (long)Mb => string.Create(Figures, $"{bytes / Kb:0} KB"),
+        < (long)Gb => string.Create(Figures, $"{bytes / Mb:0.0} MB"),
+        _ => string.Create(Figures, $"{bytes / Gb:0.00} GB"),
     };
 
     public static string Rate(double bytesPerSecond) => Size((long)bytesPerSecond) + "/s";
@@ -34,6 +37,10 @@ public static class Words
 
     public static string Count(int count, string one, string many) =>
         count == 1 ? $"1 {one}" : string.Create(English, $"{count} {many}");
+
+    /// <summary>"45% of 2.1 MB", the way each language puts it.</summary>
+    public static string Progress(double fraction, long total) =>
+        L.T($"{Percent(fraction)} of {Size(total)}", $"{Size(total)} içinde %{Percent(fraction).TrimEnd('%')}");
 
     /// <summary>A sender announces a Live Photo as a folder named *.pvt.</summary>
     private static bool IsLivePhoto(string name) =>
@@ -50,20 +57,64 @@ public static class Words
         return ending.Equals(".url", StringComparison.OrdinalIgnoreCase) ? FileKind.Link : FileKind.File;
     }
 
+    private static bool IsText(string name) => name.EndsWith(".txt", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The longest file whose words go on the clipboard.</summary>
+    private const long MostToCopy = 1_000_000;
+
+    /// <summary>What a received file says, when it is words to be pasted: the
+    /// text of a text file, or the address in a link's file. Null otherwise.</summary>
+    public static string? TextToPaste(string path)
+    {
+        var link = path.EndsWith(".url", StringComparison.OrdinalIgnoreCase);
+        if (!link && !IsText(path)) return null;
+        try
+        {
+            if (new FileInfo(path).Length > MostToCopy) return null;
+            var text = link
+                ? File.ReadLines(path).FirstOrDefault(line => line.StartsWith("URL=", StringComparison.Ordinal))?[4..]
+                : File.ReadAllText(path);
+            return string.IsNullOrEmpty(text) ? null : text;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>"a photo", "3 videos", "4 photos and videos", "2 files".</summary>
     public static string Things(IReadOnlyCollection<string> names, int links = 0)
     {
+        if (L.Turkish) return ThingsInTurkish(names, links);
         if (names.Count == 0)
             return links == 0 ? "something" : links == 1 ? "a link" : Count(links, "link", "links");
         var kinds = names.Select(KindOf).Distinct().ToList();
         var (one, many) = kinds switch
         {
+            _ when names.All(IsText) => ("a text", "texts"),
             [FileKind.Photo] => ("a photo", "photos"),
             [FileKind.Video] => ("a video", "videos"),
             _ when kinds.All(kind => kind is FileKind.Photo or FileKind.Video) => ("", "photos and videos"),
             _ => ("a file", "files"),
         };
         return names.Count == 1 ? one : string.Create(English, $"{names.Count} {many}");
+    }
+
+    /// <summary>Turkish keeps the noun singular after a number.</summary>
+    private static string ThingsInTurkish(IReadOnlyCollection<string> names, int links)
+    {
+        if (names.Count == 0)
+            return links == 0 ? "bir şey" : links == 1 ? "bir bağlantı" : $"{links} bağlantı";
+        var kinds = names.Select(KindOf).Distinct().ToList();
+        var noun = kinds switch
+        {
+            _ when names.All(IsText) => "yazı",
+            [FileKind.Photo] => "fotoğraf",
+            [FileKind.Video] => "video",
+            _ when kinds.All(kind => kind is FileKind.Photo or FileKind.Video) => "fotoğraf ve video",
+            _ => "dosya",
+        };
+        return names.Count == 1 ? $"bir {noun}" : $"{names.Count} {noun}";
     }
 
     /// <summary>What kind of device an Apple model identifier names.</summary>

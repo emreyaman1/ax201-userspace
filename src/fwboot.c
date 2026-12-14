@@ -178,7 +178,7 @@ static BOOL g_dry;
 static HANDLE g_device = INVALID_HANDLE_VALUE;
 static BOOL g_io_failed;
 
-static BOOL EnableLockMemory(void)
+static BOOL EnablePrivilege(const WCHAR *name)
 {
     HANDLE token;
     TOKEN_PRIVILEGES privileges;
@@ -190,12 +190,44 @@ static BOOL EnableLockMemory(void)
     }
     privileges.PrivilegeCount = 1;
     privileges.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
-    ok = LookupPrivilegeValueW(NULL, L"SeLockMemoryPrivilege",
-                               &privileges.Privileges[0].Luid) &&
+    ok = LookupPrivilegeValueW(NULL, name, &privileges.Privileges[0].Luid) &&
          AdjustTokenPrivileges(token, FALSE, &privileges, 0, NULL, NULL) &&
          GetLastError() == ERROR_SUCCESS;
     CloseHandle(token);
     return ok;
+}
+
+/* A PC that has been up for a day often has no 2 MiB run of free memory left.
+ * Windows can then be told to drop its caches, which frees enough pages for one
+ * to form; nothing is lost, the caches fill again as they are used. This is
+ * what Sysinternals RAMMap's "Empty" menu does (NtSetSystemInformation,
+ * SystemMemoryListInformation). The gentle step is tried first: the standby
+ * list only, then the programs' working sets and unwritten pages as well. */
+static void MakeRoom(BOOL everything)
+{
+    typedef LONG(WINAPI *SET_INFORMATION)(int, PVOID, ULONG);
+    /* empty working sets, write the modified list, drop the standby list */
+    static const int commands[] = { 2, 3, 4 };
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    SET_INFORMATION set = ntdll == NULL ? NULL :
+        (SET_INFORMATION)(void *)GetProcAddress(ntdll,
+                                                "NtSetSystemInformation");
+    int i;
+
+    if (set == NULL || !EnablePrivilege(L"SeProfileSingleProcessPrivilege")) {
+        return;
+    }
+    printf("Bos bellek yok: Windows'un onbellegi bosaltiliyor%s\n",
+           everything ? " (tumu)" : "");
+    for (i = everything ? 0 : 2; i < (int)ARRAYSIZE(commands); i++) {
+        int command = commands[i];
+        LONG status = set(80, &command, sizeof(command));
+
+        if (status < 0) {
+            printf("  onbellek bosaltilamadi: 0x%08lx\n",
+                   (unsigned long)status);
+        }
+    }
 }
 
 /* Locked 2 MiB blocks with known physical addresses (see memtest.c). */
@@ -219,7 +251,7 @@ static BOOL AllocateBlocks(void)
         }
         return TRUE;
     }
-    if (!EnableLockMemory()) {
+    if (!EnablePrivilege(L"SeLockMemoryPrivilege")) {
         printf("Bellek kilitleme hakki yok.\n");
         return FALSE;
     }
@@ -235,6 +267,11 @@ static BOOL AllocateBlocks(void)
             g_frame_count += count;
         }
         if (g_frame_count < BLOCK_COUNT) {
+            if (b == 20) {
+                MakeRoom(FALSE);
+            } else if (b % 200 == 40) {
+                MakeRoom(TRUE);
+            }
             if (b % 50 == 49) {
                 printf("Bos bellek blogu bekleniyor (%d sn)\n", (b + 1) / 10);
             }
@@ -791,6 +828,9 @@ static void ReadBuffer(const UCHAR *buffer, ULONG index)
         if (code == 0x1c && qid != 0 && qid == g_tx.queue &&
             length >= 8 + 42) {
             g_tx.completed++;
+            if (p[8 + 40] != 1 && p[8 + 40] != 2) {
+                g_tx.rejected++;
+            }
             if (idx == (g_tx.index & 0xff)) {
                 g_tx.status = p[8 + 40];
                 g_tx.answered = TRUE;
@@ -914,15 +954,17 @@ static BOOL SendCommandVersion(const BOOT *boot, const char *name,
     TFD *tfd;
     ULONG total = sizeof(COMMAND_HEADER) + length;
 
-    if (index >= COMMAND_SLOTS || total > COMMAND_SLOT_BYTES) {
-        printf("Komut yuvasi yetmiyor.\n");
+    if (total > COMMAND_SLOT_BYTES) {
+        printf("Komut yuvaya sigmiyor.\n");
         return FALSE;
     }
-    g_command_next++;
+    /* The queue has TX_RING_COUNT entries and wraps; the bytes of a command
+     * need keeping only until it is answered, so fewer slots suffice. */
+    g_command_next = (g_command_next + 1) % TX_RING_COUNT;
     slot = (UCHAR *)boot->command_data.view +
-           (size_t)index * COMMAND_SLOT_BYTES;
+           (size_t)(index % COMMAND_SLOTS) * COMMAND_SLOT_BYTES;
     physical = boot->command_data.physical +
-               (ULONG64)index * COMMAND_SLOT_BYTES;
+               (ULONG64)(index % COMMAND_SLOTS) * COMMAND_SLOT_BYTES;
     memset(slot, 0, COMMAND_SLOT_BYTES);
     header = (COMMAND_HEADER *)slot;
     header->opcode = opcode;
@@ -1019,6 +1061,33 @@ static BOOL TalkToFirmware(const BOOT *boot)
 #include "listen.h"
 #include "transmit.h"
 
+/* The firmware's own account of a crash: the error log it keeps in the chip's
+ * memory (the words, as in OpenBSD's iwx_nic_error). */
+static const FW_IMAGE *g_dump_fw;
+
+static void DumpErrorTable(const char *name, ULONG address, int words)
+{
+    ULONG value[40];
+    int i;
+
+    if (address == 0 || words > 40 || !NicLock()) {
+        return;
+    }
+    Wr(0x40c, address);                 /* HBUS_TARG_MEM_RADDR */
+    for (i = 0; i < words; i++) {
+        value[i] = Rd(0x41c);           /* HBUS_TARG_MEM_RDAT */
+    }
+    NicUnlock();
+    if (value[0] == 0) {
+        return;                         /* nothing logged */
+    }
+    printf("  %s hata kaydi:", name);
+    for (i = 0; i < words; i++) {
+        printf("%s%08lx", i % 8 == 0 ? "\n    " : " ", value[i]);
+    }
+    printf("\n");
+}
+
 static void PrintState(const char *when, const BOOT *boot)
 {
     printf("--- kart durumu (%s) ---\n", when);
@@ -1032,6 +1101,10 @@ static void PrintState(const char *when, const BOOT *boot)
         printf("  LOAD_STATUS  = 0x%08lx\n", PrphRead(PRPH_UREG_UCODE_LOAD));
         NicUnlock();
     }
+    if (g_dump_fw != NULL) {
+        DumpErrorTable("LMAC", g_dump_fw->lmac_error_table, 32);
+        DumpErrorTable("UMAC", g_dump_fw->umac_error_table, 16);
+    }
 }
 
 #include "ackstudy.h"
@@ -1039,6 +1112,10 @@ static void PrintState(const char *when, const BOOT *boot)
 #include "station.h"
 #include "bridge.h"
 #include "together.h"
+#include "link.h"
+#include "wlan.h"
+#include "login.h"
+#include "linkradio.h"
 
 /* Waits up to attempts * 250 ms for the driver's interface to appear. */
 static HANDLE OpenProbe(int attempts)
@@ -1056,10 +1133,32 @@ static HANDLE OpenProbe(int attempts)
             return CreateFileW(list, GENERIC_READ | GENERIC_WRITE, 0, NULL,
                                OPEN_EXISTING, 0, NULL);
         }
-        Sleep(250);
+        Sleep(100);
     }
     SetLastError(ERROR_FILE_NOT_FOUND);
     return INVALID_HANDLE_VALUE;
+}
+
+#include "linkmode.h"
+
+/* --stay: until the card has been given back to its own driver, so that the
+ * next wait is for a new borrowing. FALSE when asked to stop meanwhile. */
+static BOOL WaitForNoProbe(void)
+{
+    WCHAR list[1024];
+
+    while (!g_stop) {
+        list[0] = L'\0';
+        if (CM_Get_Device_Interface_ListW(
+                (LPGUID)&GUID_DEVINTERFACE_AXPROBE, NULL, list,
+                ARRAYSIZE(list),
+                CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS ||
+            list[0] == L'\0') {
+            return TRUE;
+        }
+        Sleep(100);
+    }
+    return FALSE;
 }
 
 static int Fail(const char *why)
@@ -1110,8 +1209,9 @@ int main(int argc, char **argv)
     ULONG raw_rev, rf_id, hw_rev;
     BOOL measured;
     BOOL memory_only;
-    BOOL serve = FALSE, service = FALSE, station = FALSE;
+    BOOL serve = FALSE, service = FALSE, station = FALSE, stay = FALSE;
     int serve_channel = 6, serve_seconds = 0, install_from = 0;
+    int service_wait = 180;    /* seconds --service waits for the driver */
     const char *station_ssid = "";
 
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -1120,10 +1220,12 @@ int main(int argc, char **argv)
                "[--dry | --memory | --install <command...>]\n");
         return 2;
     }
-    g_dry = argc > 2 && strcmp(argv[2], "--dry") == 0;
+    g_dry = argc > 2 && (strcmp(argv[2], "--dry") == 0 ||
+                         strcmp(argv[2], "--link-test") == 0);
     memory_only = argc > 2 && strcmp(argv[2], "--memory") == 0;
 
     error = FwLoad(argv[1], &fw);
+    g_dump_fw = &fw;
     if (error != NULL) {
         printf("Firmware okunamadi: %s\n", error);
         return Fail("");
@@ -1141,11 +1243,21 @@ int main(int argc, char **argv)
     printf("Yukleme bellegi hazir: %d. blokta %zu KB kullanildi, "
            "context 0x%llx\n", g_current_block + 1, g_used / 1024,
            (unsigned long long)boot.context.physical);
-    if (g_dry || memory_only) {
+    if ((g_dry || memory_only) && strcmp(argv[2], "--link-test") != 0) {
         FreeBlocks();
         printf("%s bitti, donanima dokunulmadi.\nSONUC: BASARILI\n",
                g_dry ? "Kuru calisma" : "Bellek denemesi");
         return 0;
+    }
+    /* The long-running link (linkmode.h): holds the memory just taken.
+     * --link-test is the same with ordinary memory, to try the commands on a
+     * PC without the driver. */
+    if (argc > 3 && (strcmp(argv[2], "--link") == 0 ||
+                     strcmp(argv[2], "--link-test") == 0)) {
+        int code = LinkMode(&fw, &boot, argv[3]);
+
+        FreeBlocks();
+        return code;
     }
 
     if (argc > 3 && strcmp(argv[2], "--install") == 0) {
@@ -1178,11 +1290,19 @@ int main(int argc, char **argv)
     } else if (argc > 3 && strcmp(argv[2], "--service") == 0) {
         /* For the app: nobody installs anything from here. It prints
          * MEMORY_READY, waits for the driver to be put on the card, serves
-         * the pipe, and ends when the client has left or on Ctrl+C. */
+         * the pipe, and ends when the client has left or on Ctrl+C. An
+         * optional fourth argument is how many seconds it waits for the
+         * driver (hwtest -Borrow holds the memory until a phone shows up). */
         serve = TRUE;
         service = TRUE;
         g_exit_on_leave = TRUE;
         serve_channel = atoi(argv[3]);
+        if (argc > 4) {
+            service_wait = atoi(argv[4]);
+        }
+        /* --stay: one borrowing after another with the same memory, which is
+         * much easier to keep than to get again. */
+        stay = argc > 5 && strcmp(argv[5], "--stay") == 0;
         SetConsoleCtrlHandler(OnBreak, TRUE);
     }
     if (install_from > 0) {
@@ -1193,56 +1313,72 @@ int main(int argc, char **argv)
     }
     if (service) {
         /* The memory is held: whoever started this may now move the card to
-         * the driver. It is waited for, up to three minutes. */
+         * the driver. It is waited for, three minutes unless told. */
         printf("MEMORY_READY\n");
     }
-    g_device = OpenProbe(service ? 720 : 40);
-    if (g_device == INVALID_HANDLE_VALUE) {
-        printf("Windows hatasi %lu\n", GetLastError());
-        FreeBlocks();
-        return Fail("Surucu acilamadi.");
-    }
-    raw_rev = Rd(AXPROBE_CSR_HW_REV);
-    rf_id = Rd(AXPROBE_CSR_HW_RF_ID);
-    /* The step moves into bits 2-3, as the OpenBSD driver does. */
-    hw_rev = (raw_rev & 0xfff0) | ((((raw_rev << 2) & 0xc) >> 2) << 2);
-    printf("HW_REV 0x%08lx -> 0x%03lx, RF_ID 0x%08lx\n", raw_rev, hw_rev,
-           rf_id);
-    if (g_io_failed || hw_rev != HW_REV_TYPE_QUZ ||
-        ((rf_id >> 12) & 0xfff) != RF_TYPE_HR2) {
+    for (;;) {
+        g_device = OpenProbe(service ? service_wait * 10 : 100);
+        if (g_device == INVALID_HANDLE_VALUE) {
+            printf("Windows hatasi %lu\n", GetLastError());
+            FreeBlocks();
+            return Fail("Surucu acilamadi.");
+        }
+        raw_rev = Rd(AXPROBE_CSR_HW_REV);
+        rf_id = Rd(AXPROBE_CSR_HW_RF_ID);
+        /* The step moves into bits 2-3, as the OpenBSD driver does. */
+        hw_rev = (raw_rev & 0xfff0) | ((((raw_rev << 2) & 0xc) >> 2) << 2);
+        printf("HW_REV 0x%08lx -> 0x%03lx, RF_ID 0x%08lx\n", raw_rev, hw_rev,
+               rf_id);
+        if (g_io_failed || hw_rev != HW_REV_TYPE_QUZ ||
+            ((rf_id >> 12) & 0xfff) != RF_TYPE_HR2) {
+            CloseHandle(g_device);
+            FreeBlocks();
+            return Fail("Beklenen kart degil, hicbir sey yazilmadi.");
+        }
+        ((CONTEXT_INFO *)boot.context.view)->mac_id = (USHORT)raw_rev;
+        printf("RF kapatma anahtari: %s\n",
+               (Rd(AXPROBE_CSR_GP_CNTRL) & GP_HW_RF_KILL_SW) ? "acik (radyo serbest)"
+                                                             : "KAPALI");
+
+        SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
+        if (station) {
+            measured = StationExperiment(&fw, &boot, hw_rev, raw_rev, station_ssid,
+                                         serve_channel);
+        } else if (serve) {
+            BOOL stopped_ok;
+            ULONG stopped = 0;
+            DWORD got = 0;
+
+            measured = ServeRadio(&fw, &boot, hw_rev, raw_rev, serve_channel,
+                                  serve_seconds);
+            stopped_ok = DeviceIoControl(g_device, IOCTL_AXPROBE_STOP, NULL, 0,
+                                         &stopped, sizeof(stopped), &got, NULL);
+            printf("DMA durdu: %s\n",
+                   stopped_ok && stopped ? "evet" : "onay gelmedi, sifirlandi");
+        } else {
+            measured = AckStudy(&fw, &boot, hw_rev, raw_rev);
+        }
+
+        /* Closing the handle stops the chip once more, whatever happened. */
         CloseHandle(g_device);
-        FreeBlocks();
-        return Fail("Beklenen kart degil, hicbir sey yazilmadi.");
+        g_device = INVALID_HANDLE_VALUE;
+        SetThreadExecutionState(ES_CONTINUOUS);
+        if (!stay || !measured || g_stop) {
+            break;
+        }
+        printf("RADIO_RELEASED\n");
+        if (!WaitForNoProbe()) {
+            break;
+        }
+        /* The next borrowing starts as the first did. */
+        g_io_failed = FALSE;
+        g_announced = FALSE;
+        g_forwarded = g_filtered = g_sent_by_client = g_refused = 0;
+        memcpy(g_own_address, "\x02\x00\x00\x00\x00\x01", 6);
+        printf("MEMORY_READY\n");
     }
-    ((CONTEXT_INFO *)boot.context.view)->mac_id = (USHORT)raw_rev;
-    printf("RF kapatma anahtari: %s\n",
-           (Rd(AXPROBE_CSR_GP_CNTRL) & GP_HW_RF_KILL_SW) ? "acik (radyo serbest)"
-                                                         : "KAPALI");
-
-    SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
-    if (station) {
-        measured = StationExperiment(&fw, &boot, hw_rev, raw_rev, station_ssid,
-                                     serve_channel);
-    } else if (serve) {
-        BOOL stopped_ok;
-        ULONG stopped = 0;
-        DWORD got = 0;
-
-        measured = ServeRadio(&fw, &boot, hw_rev, raw_rev, serve_channel,
-                              serve_seconds);
-        stopped_ok = DeviceIoControl(g_device, IOCTL_AXPROBE_STOP, NULL, 0,
-                                     &stopped, sizeof(stopped), &got, NULL);
-        printf("DMA durdu: %s\n",
-               stopped_ok && stopped ? "evet" : "onay gelmedi, sifirlandi");
-    } else {
-        measured = AckStudy(&fw, &boot, hw_rev, raw_rev);
-    }
-
-    /* Closing the handle stops the chip once more, whatever happened above. */
-    CloseHandle(g_device);
     Sleep(500);
     FreeBlocks();
-    SetThreadExecutionState(ES_CONTINUOUS);
 
     printf("SONUC: %s\n", measured ? "BASARILI" : "BASARISIZ");
     return measured ? 0 : 1;

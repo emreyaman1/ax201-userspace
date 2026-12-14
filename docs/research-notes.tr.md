@@ -72,6 +72,7 @@ Referans: OpenBSD `iwx` (yükleyici bundan uyarlandı; dosya başında atıf var
 
 Öğrenilenler:
 - 2 MB blok bulunamayabiliyor (hata 1450, ~24 saatlik açık kalmada art arda). Çözüm: yalnız 1 blok kullanmak, alım tamponlarını 4 KB sayfalardan yapmak, belleği sürücü kurulumundan **önce** alıp tutmak.
+- 14 Aralık 2026: ~24 saat açık kalmış bilgisayarda 60 sn boyunca blok bulunamadı. Çalışma kümeleri, değiştirilmiş liste ve bekleme listesi boşaltılınca (`NtSetSystemInformation`, RAMMap'in yaptığı) hemen bulundu; yalnız bekleme listesini boşaltmak yetmedi. Yeniden başlatmaya gerek kalmadı (`MakeRoom`, `src/fwboot.c`).
 - Hızlı Başlangıç ile "Kapat" gerçek yeniden başlatma değil (Kernel-Boot olay 27, tür 0x1).
 
 Sıradaki: PHY/MAC bağlamı komutlarıyla monitor (sniffer) modda kare almak.
@@ -218,3 +219,47 @@ Eksik: bu koşuda aktarımdan **önceki** internet sınaması başarısız oldu 
 4. Kare gönderme + ACK.
 5. winawdl'nin AWDL/AirDrop katmanını bağlamak (lisans notu: GPL parçalar).
 6. GitHub'da paylaşım.
+
+
+## 14 Aralık 2026: kartı yalnız aktarımda ödünç alma (`hwtest.ps1 -Borrow`)
+
+Gerçek kartta ilk deneme başarılı: Windows ağdayken iPhone AirDrop ekranını açtı (Bluetooth, -43 dBm), kart alındı, 2,1 MB fotoğraf alındı, kart geri verildi, Wi-Fi kendiliğinden bağlandı.
+
+| Adım | Süre |
+| --- | --- |
+| iPhone duyuldu → AirDrop alıcısı hazır | 4,7 sn |
+| hazır → aktarım başladı | 25,9 sn |
+| aktarım | 7,2 sn |
+| fotoğraf alındı → internet geri (`restore.ps1` + yeniden bağlanma) | yaklaşık 35 sn |
+| **internetin kesik kaldığı toplam süre** | **73 sn** |
+
+Kısaltılabilecekler (ölçülmedi): telefon mDNS sorusunu hazır olduktan 1 sn sonra gönderdi ama `/Discover` bağlantısını 24 sn sonra açtı; neden bakılmalı. Geri vermede sürücü paketini silmek yerine uygulamanın `GiveBack` yolu kullanılmalı.
+
+## 14 Aralık akşamı: kurulu program ile iki fotoğraf
+
+| Adım | 1. aktarım | 2. aktarım |
+|---|---|---|
+| Telefon duyuldu -> kart hazır | 3,9 sn | 3,0 sn |
+| Kart hazır -> dosya kaydedildi (seçme dahil) | 32 sn | 16 sn |
+| Kart geri veriliyor -> internet geldi | ~13 sn | ~11 sn |
+| İnternet kesintisi (toplam) | ~50 sn | ~31 sn |
+
+Dosyalar 3,0 ve 4,2 MB. Bilgisayarın telefonda görünmesi kullanıcıya göre ~7 sn.
+Kayıtlı ağlar: yalnız dosyaları kopyalamak yetmedi (Windows hiçbirini
+listelemedi); dosyalar + `WlanSvc\Interfaces` kayıtları ile 29'u da geldi.
+
+## 14 Aralık gece: artık temizliği ve hızlanma (telefonsuz geçişler)
+
+Geçiş "gönder" isteğiyle başlatıldı, hazır olunca 3 sn sonra bitirildi.
+
+| Adım | Önceki kurulum (yurt, 5 GHz) | `fwboot --stay` (hotspot), 2 geçiş |
+|---|---|---|
+| Kart alındı | 2,4 sn | 2,7 / 1,9 sn |
+| Kart geri verildi, ağa katılma istendi | 7,5 sn | 5,6 / 5,0 sn |
+| Sonraki aktarıma hazır | ~3 dk | hemen |
+| İnternet kesintisi | ~33 sn (ping; güvenilir değil) | ~17 / ~20 sn (TCP) |
+
+Bulunanlar: her geçiş 2 gizli Wi-Fi Direct aygıtı ve eski bağdaştırıcı kayıtları
+bırakıyordu (ilk temizlikte 85 aygıt, 127 kayıt; sonra geçiş başına 1-2 + 2-3).
+Radyo programı her geçişte yeniden başladığı için 2 MB blok yeniden aranıyor, 90
+sn'lik bekleme yetmiyordu. `link.json` yazılırken okununca "kapalı" sayılıyordu.

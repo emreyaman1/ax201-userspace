@@ -17,10 +17,13 @@ public static class Program
     /// <summary>What follows this on the command line goes to the engine, for a
     /// test without a radio: --engine --loopback --peer [::1]:8772</summary>
     private const string EngineFlag = "--engine";
+    /// <summary>Start in the notification area, with no window: how Windows starts it at sign-in.</summary>
+    public const string BackgroundFlag = "--background";
 
     [STAThread]
     public static int Main(string[] args) => args switch
     {
+        [LinkHost.Flag] => LinkHost.Run(),
         [RadioSupervisor.Flag, .. var rest] => RadioSupervisor.Run(rest),
         [Dev.Stage.Flag, .. var rest] => Dev.Stage.Run(rest),
         [Dev.Drive.Flag, .. var rest] => Dev.Drive.Run(rest),
@@ -41,10 +44,11 @@ public static class Program
     {
         using var only = new Mutex(true, OnlyOne, out var first);
         using var show = new EventWaitHandle(false, EventResetMode.AutoReset, ShowSignal);
+        var background = args.Contains(BackgroundFlag);
         if (!first)
         {
             // Already running, perhaps with its window closed: bring that one up.
-            show.Set();
+            if (!background) show.Set();
             return 0;
         }
 
@@ -57,17 +61,23 @@ public static class Program
         var repo = Repo.Find();
         var settings = SettingsStore.Load();
         var engine = new EngineProcess(app.Dispatcher, repo, engineArguments);
-        var radio = new RadioControl(app.Dispatcher, repo,
-                                     repo is not null && !Repo.IsSourceTree(repo) ? new WindowsCard() : null);
+        // An installed copy has the service, which keeps the internet on; a clone
+        // moves nothing and runs the radio as its scripts left it.
+        IRadio radio = repo is not null && !Repo.IsSourceTree(repo)
+            ? new LinkControl(app.Dispatcher, new WindowsCard())
+            : new RadioControl(app.Dispatcher, repo);
         var model = new TableModel(engine, radio, new Desk(app.Dispatcher), settings);
         var window = new MainWindow(model, theme, settings);
         Tray? icon = null;
         var leaving = new Leaving(radio, () =>
         {
+            radio.Retire();
             window.Quitting = true;
             window.Close();
             app.Shutdown();
         }, (text, press) => icon?.Say(text, press), window.Surface);
+        // Windows signing out or shutting down: Wi-Fi goes back to Windows first.
+        app.SessionEnding += (_, _) => radio.Retire();
         using var tray = new Tray(window, () =>
         {
             // The window goes at once; the app may stay in the notification area until Wi-Fi is back.
@@ -81,7 +91,8 @@ public static class Program
             if (settings.TrayNoticeShown) return;
             settings.TrayNoticeShown = true;
             settings.Save();
-            tray.Say("axdrop is still receiving. Open it or quit it from this icon.");
+            tray.Say(L.T("axdrop is still receiving. Open it or quit it from this icon.",
+                         "axdrop almaya devam ediyor. Açmak ya da kapatmak için bu simgeyi kullanın."));
         };
         var requests = new RequestWindow(model, () => window.IsActive);
         window.Activated += (_, _) => requests.Reconsider();
@@ -106,7 +117,13 @@ public static class Program
         waiting.Start();
 
         model.StartTheEngine();
-        window.Show();
+        if (radio.KeepsWifi)
+        {
+            // What the person last chose with the switch: AirDrop comes on by itself.
+            if (settings.On) radio.Start();
+            else radio.Stop();
+        }
+        if (!background) window.Show();
         app.Run();
         engine.Stop();
         radio.Stop();
@@ -117,7 +134,8 @@ public static class Program
     {
         var report = Path.Combine(Repo.DataFolder, "crash.log");
         File.AppendAllText(report, $"{DateTime.Now:u}\n{e.Exception}\n\n");
-        MessageBox.Show($"axdrop has to close because of an error. What happened is written in\n{report}",
+        MessageBox.Show(L.T($"axdrop has to close because of an error. What happened is written in\n{report}",
+                            $"axdrop bir hata yüzünden kapanmak zorunda. Ayrıntı şu dosyada:\n{report}"),
                         "axdrop", MessageBoxButton.OK, MessageBoxImage.Error);
     }
 }

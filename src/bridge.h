@@ -37,6 +37,8 @@ static struct {
     HANDLE read_event;
     NET_LUID luid;
     UCHAR mask[4];
+    UCHAR router[4];
+    BOOL router_set;
     struct {
         UCHAR ip[4], mac[6];
         BOOL used;
@@ -112,11 +114,43 @@ static void BridgeCloseAdapter(void)
         w->close(g_bridge.adapter);
         g_bridge.adapter = NULL;
     }
+    g_bridge.router_set = FALSE;
+}
+
+/* Takes away addresses an earlier lease put on the adapter, and sets the
+ * largest packet to what Wi-Fi carries. */
+static void BridgeTidyAdapter(const UCHAR *keep_ip)
+{
+    PMIB_UNICASTIPADDRESS_TABLE table = NULL;
+    MIB_IPINTERFACE_ROW row;
+    ULONG i;
+
+    if (GetUnicastIpAddressTable(AF_INET, &table) == NO_ERROR) {
+        for (i = 0; i < table->NumEntries; i++) {
+            MIB_UNICASTIPADDRESS_ROW *a = &table->Table[i];
+
+            if (a->InterfaceLuid.Value == g_bridge.luid.Value &&
+                memcmp(&a->Address.Ipv4.sin_addr, keep_ip, 4) != 0) {
+                DeleteUnicastIpAddressEntry(a);
+            }
+        }
+        FreeMibTable(table);
+    }
+    InitializeIpInterfaceEntry(&row);
+    row.InterfaceLuid = g_bridge.luid;
+    row.Family = AF_INET;
+    if (GetIpInterfaceEntry(&row) == NO_ERROR) {
+        row.NlMtu = 1500;
+        row.SitePrefixLength = 0;
+        SetIpInterfaceEntry(&row);
+    }
 }
 
 /* The address, the route through the router and the name servers, as the
- * network's DHCP server gave them. */
-static BOOL BridgeConfigure(void)
+ * network's DHCP server gave them. May be called again for a new lease. */
+static BOOL BridgeApply(const UCHAR *ip, const UCHAR *mask_in,
+                        const UCHAR *router, const UCHAR (*name_servers)[4],
+                        int dns_count)
 {
     MIB_UNICASTIPADDRESS_ROW address;
     MIB_IPFORWARD_ROW2 route;
@@ -127,7 +161,8 @@ static BOOL BridgeConfigure(void)
     DWORD error;
     int i;
 
-    memcpy(g_bridge.mask, g_st.dhcp.mask, 4);
+    BridgeTidyAdapter(ip);
+    memcpy(g_bridge.mask, mask_in, 4);
     if (NetBe32(g_bridge.mask) == 0) {
         g_bridge.mask[0] = g_bridge.mask[1] = g_bridge.mask[2] = 255;
         g_bridge.mask[3] = 0;
@@ -144,7 +179,7 @@ static BOOL BridgeConfigure(void)
     InitializeUnicastIpAddressEntry(&address);
     address.InterfaceLuid = g_bridge.luid;
     address.Address.si_family = AF_INET;
-    memcpy(&address.Address.Ipv4.sin_addr, g_st.ip, 4);
+    memcpy(&address.Address.Ipv4.sin_addr, ip, 4);
     address.OnLinkPrefixLength = (UINT8)prefix;
     address.DadState = IpDadStatePreferred;
     error = CreateUnicastIpAddressEntry(&address);
@@ -158,7 +193,11 @@ static BOOL BridgeConfigure(void)
     route.DestinationPrefix.Prefix.si_family = AF_INET;
     route.DestinationPrefix.PrefixLength = 0;
     route.NextHop.si_family = AF_INET;
-    memcpy(&route.NextHop.Ipv4.sin_addr, g_st.router, 4);
+    if (g_bridge.router_set && memcmp(g_bridge.router, router, 4) != 0) {
+        memcpy(&route.NextHop.Ipv4.sin_addr, g_bridge.router, 4);
+        DeleteIpForwardEntry2(&route);
+    }
+    memcpy(&route.NextHop.Ipv4.sin_addr, router, 4);
     route.Metric = 0;
     route.Protocol = MIB_IPPROTO_NETMGMT;
     error = CreateIpForwardEntry2(&route);
@@ -166,14 +205,16 @@ static BOOL BridgeConfigure(void)
         printf("Varsayilan yol ayarlanamadi, hata %lu\n", error);
         return FALSE;
     }
+    memcpy(g_bridge.router, router, 4);
+    g_bridge.router_set = TRUE;
 
     servers[0] = L'\0';
-    for (i = 0; i < g_st.dhcp.dns_count; i++) {
+    for (i = 0; i < dns_count; i++) {
         WCHAR one[20];
 
         swprintf_s(one, ARRAYSIZE(one), L"%s%u.%u.%u.%u", i ? L"," : L"",
-                   g_st.dhcp.dns[i][0], g_st.dhcp.dns[i][1],
-                   g_st.dhcp.dns[i][2], g_st.dhcp.dns[i][3]);
+                   name_servers[i][0], name_servers[i][1], name_servers[i][2],
+                   name_servers[i][3]);
         wcscat_s(servers, ARRAYSIZE(servers), one);
     }
     if (servers[0] != L'\0' &&
@@ -188,8 +229,14 @@ static BOOL BridgeConfigure(void)
         }
     }
     printf("Windows'a ag ayari yapildi: on ek uzunlugu %lu, %d DNS sunucusu.\n",
-           prefix, g_st.dhcp.dns_count);
+           prefix, dns_count);
     return TRUE;
+}
+
+static BOOL BridgeConfigure(void)
+{
+    return BridgeApply(g_st.ip, g_st.dhcp.mask, g_st.router, g_st.dhcp.dns,
+                       g_st.dhcp.dns_count);
 }
 
 /* ---- neighbours -------------------------------------------------------- */
@@ -272,10 +319,10 @@ static void BridgeSendUp(const BOOT *boot, const UCHAR *packet, ULONG size)
         masked_ip[i] = (UCHAR)(g_st.ip[i] & g_bridge.mask[i]);
     }
     if (memcmp(dst, "\xff\xff\xff\xff", 4) == 0 ||
-        ((dst[0] | (UCHAR)~g_bridge.mask[0]) == 255 &&
-         (dst[1] | (UCHAR)~g_bridge.mask[1]) == 255 &&
-         (dst[2] | (UCHAR)~g_bridge.mask[2]) == 255 &&
-         (dst[3] | (UCHAR)~g_bridge.mask[3]) == 255 &&
+        ((dst[0] | g_bridge.mask[0]) == 255 &&      /* every host bit set */
+         (dst[1] | g_bridge.mask[1]) == 255 &&
+         (dst[2] | g_bridge.mask[2]) == 255 &&
+         (dst[3] | g_bridge.mask[3]) == 255 &&
          memcmp(masked_dst, masked_ip, 4) == 0)) {
         memcpy(mac, broadcast, 6);
         multicast = TRUE;

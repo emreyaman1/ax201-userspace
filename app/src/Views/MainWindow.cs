@@ -132,8 +132,8 @@ public sealed class Tray : IDisposable
         _window = window;
         _model = model;
         _menu = new ContextMenu { Placement = PlacementMode.MousePoint };
-        _menu.Items.Add(Item("Open axdrop", window.Surface));
-        _menu.Items.Add(Item("Quit", quit));
+        _menu.Items.Add(Item(Texts.OpenApp, window.Surface));
+        _menu.Items.Add(Item(Texts.Quit, quit));
         _icon = new System.Windows.Forms.NotifyIcon { Text = "axdrop", Icon = Mark(), Visible = true };
         _icon.MouseClick += (_, click) =>
         {
