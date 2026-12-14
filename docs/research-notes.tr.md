@@ -247,3 +247,19 @@ Kısaltılabilecekler (ölçülmedi): telefon mDNS sorusunu hazır olduktan 1 sn
 Dosyalar 3,0 ve 4,2 MB. Bilgisayarın telefonda görünmesi kullanıcıya göre ~7 sn.
 Kayıtlı ağlar: yalnız dosyaları kopyalamak yetmedi (Windows hiçbirini
 listelemedi); dosyalar + `WlanSvc\Interfaces` kayıtları ile 29'u da geldi.
+
+## 14 Aralık gece: artık temizliği ve hızlanma (telefonsuz geçişler)
+
+Geçiş "gönder" isteğiyle başlatıldı, hazır olunca 3 sn sonra bitirildi.
+
+| Adım | Önceki kurulum (yurt, 5 GHz) | `fwboot --stay` (hotspot), 2 geçiş |
+|---|---|---|
+| Kart alındı | 2,4 sn | 2,7 / 1,9 sn |
+| Kart geri verildi, ağa katılma istendi | 7,5 sn | 5,6 / 5,0 sn |
+| Sonraki aktarıma hazır | ~3 dk | hemen |
+| İnternet kesintisi | ~33 sn (ping; güvenilir değil) | ~17 / ~20 sn (TCP) |
+
+Bulunanlar: her geçiş 2 gizli Wi-Fi Direct aygıtı ve eski bağdaştırıcı kayıtları
+bırakıyordu (ilk temizlikte 85 aygıt, 127 kayıt; sonra geçiş başına 1-2 + 2-3).
+Radyo programı her geçişte yeniden başladığı için 2 MB blok yeniden aranıyor, 90
+sn'lik bekleme yetmiyordu. `link.json` yazılırken okununca "kapalı" sayılıyordu.

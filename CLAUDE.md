@@ -29,13 +29,12 @@ programımızla sürüp iPhone ile AirDrop yapmak; hedef: Wi-Fi kopmadan. Ayrın
   "Wi-Fi Direct" aygıtı + eski bağdaştırıcı kayıtları bırakıyordu; `Leftovers.cs`
   her geri vermeden sonra temizliyor. Geri verirken `wlansvc` baştan durduruluyor,
   önceki ağa hemen bağlanılıyor (`Wlan.cs`); adım süreleri `wifi.log`'da.
-  Kuruldu ve telefonsuz bir geçişle denendi: 85 gizli aygıt + 127 eski kayıt
-  silindi, sonraki geçişte 2 + 3; kart 2,4 sn'de alındı, 7,5 sn'de geri verildi,
-  29 ağ korundu, aynı ağa dönüldü. Bu denemede çıkan iki hata düzeltildi,
-  **henüz kurulmadı**: her geçişten sonra kartın belleği yeniden aranıyordu (~100
-  sn hazır değildi; artık `fwboot --stay` belleği elinde tutuyor) ve istek
-  dosyası okunurken çakışma "kapalı" sayılıyordu (`LinkWanted.TryRead`). Wi-Fi
-  hizmeti artık kart alınırken arka planda durduruluyor.
+  Kuruldu ve art arda iki telefonsuz geçişle denendi: kart 2-3 sn'de hazır,
+  ~6 sn'de geri verildi, bir sonraki aktarıma hemen hazır (`fwboot --stay` belleği
+  elinde tutuyor; önceki kurulumda bu ~3 dk sürüyordu), internet kesintisi
+  ~17-20 sn (3 sn'lik sahte aktarım dahil, hotspot ağında), 29 ağ korundu, aynı
+  ağa dönüldü. 85 gizli aygıt + 127 eski kayıt silindi; her geçişten sonra
+  çıkanlar da siliniyor. Gerçek telefonla yeni sürüm henüz denenmedi.
 * Yurt ağında dış adrese ping güvenilir ölçü değil (bir kez 15/15 cevapsızken
   web çalışıyordu).
 
