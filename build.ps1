@@ -28,6 +28,7 @@ cl /nologo /W4 /WX /MT axread.c /Fe:"$out\axread.exe" cfgmgr32.lib || exit /b 1
 cl /nologo /W4 /WX /MT memtest.c /Fe:"$out\memtest.exe" advapi32.lib onecore.lib || exit /b 1
 cl /nologo /W4 /WX /MT fwinfo.c /Fe:"$out\fwinfo.exe" || exit /b 1
 cl /nologo /W4 /WX /MT fwboot.c /Fe:"$out\fwboot.exe" /Fm:"$out\fwboot.map" cfgmgr32.lib advapi32.lib onecore.lib winmm.lib iphlpapi.lib ws2_32.lib bcrypt.lib wlanapi.lib || exit /b 1
+cl /nologo /W4 /WX /MT eaplogin.c /Fe:"$out\eaplogin.exe" wlanapi.lib iphlpapi.lib ws2_32.lib bcrypt.lib user32.lib || exit /b 1
 cl /nologo /W4 /WX /MT /EHsc /std:c++17 blewatch.cpp /Fe:"$out\blewatch.exe" windowsapp.lib || exit /b 1
 "@ | Set-Content "$out\reader.cmd" -Encoding Default
 cmd.exe /c "$out\reader.cmd"

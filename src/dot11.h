@@ -60,6 +60,7 @@ typedef struct {
     BOOL wpa1;                  /* the old vendor WPA element */
     BOOL psk;                   /* the network accepts a pre-shared key */
     BOOL sae;                   /* the network accepts WPA3-SAE */
+    BOOL eap;                   /* a user name and password (802.1X) */
     BOOL pmf_required;
     BOOL pmf_capable;
     BOOL ht;                    /* an HT capabilities element */
@@ -123,7 +124,9 @@ static void D11ParseRsn(const UCHAR *e, ULONG n, BSS_INFO *bss)
     at += 2;
     for (i = 0; i < count && at + 4 <= n; i++, at += 4) {
         if (e[at] == 0x00 && e[at + 1] == 0x0f && e[at + 2] == 0xac) {
-            if (e[at + 3] == 2 || e[at + 3] == 6) {
+            if (e[at + 3] == 1) {
+                bss->eap = TRUE;
+            } else if (e[at + 3] == 2 || e[at + 3] == 6) {
                 bss->psk = TRUE;
             } else if (e[at + 3] == 8) {
                 bss->sae = TRUE;

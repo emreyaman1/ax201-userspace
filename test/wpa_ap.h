@@ -14,6 +14,7 @@ typedef struct {
     UCHAR gtk[16];
     int gtk_id;
     BOOL have_ptk;
+    BOOL enterprise;            /* the pmk came from a login */
 } WPA_AP;
 
 static void WpaApStart(WPA_AP *a, const UCHAR pmk[32], const UCHAR aa[6],
@@ -78,7 +79,8 @@ static BOOL WpaApCheck2(WPA_AP *a, const UCHAR *packet, ULONG length)
     a->have_ptk = TRUE;
     return WpaApMicOk(a, packet, length) &&
            key.data_length == sizeof(WPA_RSN_IE) &&
-           memcmp(key.data, WPA_RSN_IE, sizeof(WPA_RSN_IE)) == 0;
+           memcmp(key.data, a->enterprise ? WPA_RSN_IE_8021X : WPA_RSN_IE,
+                  sizeof(WPA_RSN_IE)) == 0;
 }
 
 /* Wraps `plain` (a multiple of 8 bytes) with AES key wrap, RFC 3394. */

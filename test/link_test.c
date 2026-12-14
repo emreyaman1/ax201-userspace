@@ -10,6 +10,8 @@
 #include <string.h>
 #include "../src/link.h"
 #include "wpa_ap.h"
+static void Expect(BOOL ok, const char *what);
+#include "peap_server.h"
 
 static int g_failed, g_passed;
 
@@ -17,6 +19,14 @@ static int g_failed, g_passed;
     if (cond) { g_passed++; } \
     else { g_failed++; printf("FAIL  %s (line %d)\n", what, __LINE__); } \
 } while (0)
+
+static void Expect(BOOL ok, const char *what)
+{
+    if (!ok) {
+        g_failed++;
+        printf("FAIL  %s (login server)\n", what);
+    }
+}
 
 #define MAX_APS    3
 #define QUEUE      256
@@ -43,7 +53,15 @@ typedef struct {
     USHORT sequence;
     int msg4_to_drop;               /* message 4s to miss */
     int renews, naks, deauths_received;
+    BOOL enterprise;                /* asks for a user name and password */
+    BOOL asks_login;                /* waiting for EAPOL-Start */
+    int eapol_starts;
 } AP;
+
+static SERVER g_server;             /* the login server behind the AP */
+static PEAP_LOGIN g_account;        /* what it has on file */
+static PEAP_TRUST g_trust;          /* what the station trusts */
+static const WCHAR *g_password;     /* what the station types; NULL: none */
 
 typedef struct {
     ULONG64 due;
@@ -126,7 +144,8 @@ static void ApBeacon(AP *ap, UCHAR type, UCHAR *f, ULONG *length)
     p = D11PutElement(p, 3, &ds, 1);
     p = D11PutElement(p, 50, ext, 4);
     if (ap->secured) {
-        memcpy(p, WPA_RSN_IE, sizeof(WPA_RSN_IE));
+        memcpy(p, ap->enterprise ? WPA_RSN_IE_8021X : WPA_RSN_IE,
+               sizeof(WPA_RSN_IE));
         p += sizeof(WPA_RSN_IE);
     }
     if (ap->ht) {
@@ -187,6 +206,52 @@ static void ApSendData(AP *ap, const UCHAR *to, const UCHAR *source,
 static void ApSendEapol(AP *ap, const UCHAR *packet, ULONG length, ULONG delay)
 {
     ApSendData(ap, STATION, ap->bssid, 0x888e, packet, length, delay);
+}
+
+/* An EAP packet from the AP, in its EAPOL wrapping. */
+static void ApSendEap(AP *ap, const UCHAR *eap, ULONG length, ULONG delay)
+{
+    UCHAR frame[600] = { 2, 0 };
+
+    frame[2] = (UCHAR)(length >> 8);
+    frame[3] = (UCHAR)length;
+    memcpy(frame + 4, eap, length);
+    ApSendEapol(ap, frame, 4 + length, delay);
+}
+
+/* The station's EAPOL-Start and EAP responses. */
+static void ApLogin(AP *ap, const UCHAR *payload, ULONG length)
+{
+    static const UCHAR identity[5] = { EAP_REQUEST, 1, 0, 5,
+                                       EAP_TYPE_IDENTITY };
+    static UCHAR next[PEAP_PACKET];
+    ULONG n;
+
+    if (length < 4) {
+        return;
+    }
+    if (payload[1] == 1) {                      /* EAPOL-Start */
+        ap->eapol_starts++;
+        if (ap->asks_login) {
+            ap->asks_login = FALSE;
+            g_server.id = 1;
+            ApSendEap(ap, identity, sizeof(identity), 3);
+        }
+        return;
+    }
+    n = ServerStep(&g_server, payload + 4, length - 4, next);
+    if (n == 0) {
+        return;
+    }
+    ApSendEap(ap, next, n, 3);
+    if (next[0] == EAP_SUCCESS) {
+        UCHAR message[300];
+
+        WpaApStart(&ap->wpa, g_server.msk, ap->bssid, STATION);
+        ap->wpa.enterprise = TRUE;
+        n = WpaApMessage1(&ap->wpa, message);
+        ApSendEapol(ap, message, n, 12);
+    }
 }
 
 static void ApDhcp(AP *ap, const UCHAR *dhcp, ULONG length)
@@ -340,7 +405,11 @@ static void ApHear(AP *ap, const UCHAR *f, ULONG length, BOOL protect)
             ap->associated = TRUE;
             ap->keys = FALSE;
             ap->pn = ap->group_pn = 0;
-            if (ap->secured) {
+            if (ap->enterprise) {
+                ap->asks_login = TRUE;
+                ServerStop(&g_server);
+                ServerStart(&g_server, SERVER_HONEST, &g_account);
+            } else if (ap->secured) {
                 UCHAR pmk[32];
                 UCHAR message[300];
 
@@ -380,6 +449,10 @@ static void ApHear(AP *ap, const UCHAR *f, ULONG length, BOOL protect)
         if (ethertype == 0x888e) {
             if (!ap->keys && protect) {
                 return;                         /* it cannot read this */
+            }
+            if (ap->enterprise && payload_length >= 4 && payload[1] != 3) {
+                ApLogin(ap, payload, payload_length);
+                return;
             }
             if (WpaApCheck2(&ap->wpa, payload, payload_length)) {
                 UCHAR message[300];
@@ -610,6 +683,11 @@ static void Start(const char *passphrase)
     config.secured = passphrase != NULL;
     if (passphrase != NULL) {
         WpaPmk(passphrase, (const UCHAR *)"lab", 3, config.pmk);
+    }
+    if (g_password != NULL) {
+        config.secured = config.enterprise = TRUE;
+        Account(&config.login, "student@school.test", g_password);
+        config.trust = g_trust;
     }
     memcpy(config.own, STATION, 6);
     config.hint_channel = g_hint;
@@ -1170,6 +1248,62 @@ static void TestStopAndAddress(void)
     }
 }
 
+static void TestLogin(void)
+{
+    DWORD size = 20;
+
+    if (!MakeCertificate()) {
+        EXPECT(FALSE, "a test certificate");
+        return;
+    }
+    Account(&g_account, "student@school.test", L"correct horse battery");
+    CertGetCertificateContextProperty(g_certificate, CERT_SHA1_HASH_PROP_ID,
+                                      g_trust.thumbprint[0], &size);
+    g_trust.count = 1;
+
+    Fresh();
+    w.ap[0].present = TRUE;
+    w.ap[0].secured = w.ap[0].enterprise = TRUE;
+    g_password = L"correct horse battery";
+    Start(NULL);
+    Run(5000);
+    EXPECT(g_link.state == LINK_ONLINE && w.online == 1,
+           "a login, the keys, an address: online");
+    EXPECT(w.ap[0].keys && w.pairwise_set && w.group_set,
+           "with the keys of the login");
+    EXPECT(w.ap[0].eapol_starts >= 1, "the station asked for the login");
+
+    Fresh();
+    w.ap[0].present = TRUE;
+    w.ap[0].secured = w.ap[0].enterprise = TRUE;
+    g_password = L"not the password";
+    Start(NULL);
+    Run(5000);
+    EXPECT(w.failed == 1 && strcmp(w.failure, "wrong password") == 0,
+           "a refused login is said at once");
+    {
+        int joins = w.joins;
+
+        Run(60000);
+        EXPECT(w.joins == joins,
+               "and not tried again soon: the account could be locked");
+    }
+
+    Fresh();                                    /* a network with a key only */
+    w.ap[0].present = TRUE;
+    w.ap[0].secured = TRUE;
+    g_password = L"correct horse battery";
+    Start(NULL);
+    Run(5000);
+    EXPECT(g_link.state != LINK_ONLINE && w.joins == 0,
+           "a login is not offered to a network that takes a key");
+
+    g_password = NULL;
+    ServerStop(&g_server);
+    PeapEnd(&g_link.peap);
+    DropCertificate();
+}
+
 int main(void)
 {
     TestOpenShared();
@@ -1184,6 +1318,7 @@ int main(void)
     TestNoRouterArp();
     TestSlowRadio();
     TestStopAndAddress();
+    TestLogin();
     printf("%s: %d passed, %d failed\n", g_failed ? "FAILED" : "ALL PASSED",
            g_passed, g_failed);
     return g_failed != 0;

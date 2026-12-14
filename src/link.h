@@ -17,6 +17,7 @@
 #include "dot11.h"
 #include "netproto.h"
 #include "wpa.h"
+#include "peap.h"
 
 /* How a frame is to be sent. */
 #define LINK_SEND_MANAGEMENT 0      /* management and null frames: lowest rate */
@@ -38,6 +39,7 @@ enum {
     LINK_SCANNING,
     LINK_AUTHENTICATING,
     LINK_ASSOCIATING,
+    LINK_LOGIN,                     /* user name and password (802.1X) */
     LINK_KEYING,                    /* the 4-way handshake */
     LINK_ADDRESSING,                /* DHCP */
     LINK_ROUTING,                   /* the router's hardware address */
@@ -82,8 +84,11 @@ typedef struct {
 typedef struct {
     char ssid[33];
     ULONG ssid_length;
-    BOOL secured;                   /* WPA2-Personal expected, else open */
-    UCHAR pmk[WPA_PMK_BYTES];
+    BOOL secured;                   /* WPA2 expected, else open */
+    UCHAR pmk[WPA_PMK_BYTES];       /* WPA2-Personal */
+    BOOL enterprise;                /* WPA2 with a login instead of a key */
+    PEAP_LOGIN login;
+    PEAP_TRUST trust;
     UCHAR own[6];
     int hint_channel;               /* where Windows was; 0 if unknown */
     int extra_channels[8], extra_count; /* where it hears the network */
@@ -122,6 +127,9 @@ typedef struct {
     ULONG64 peek_at, peek_ms;       /* time spent at home during it */
     USHORT sequence;
     WPA_SUPPLICANT wpa;
+    PEAP peap;
+    BOOL logging_in;                /* a login is under way */
+    BOOL login_heard;               /* the access point has spoken EAP */
     BOOL plain;                     /* the frame being read was not encrypted */
     ULONG64 pn_unicast[16], pn_group[4];
     USHORT last_seq[17];            /* open networks: repeats */
@@ -322,6 +330,13 @@ static void LinkScan(LINK *l)
 static void LinkFail(LINK *l, const char *why)
 {
     BOOL was_online = l->state == LINK_ONLINE;
+    /* A login the server turned down: asking again and again could get the
+     * account locked. */
+    BOOL refused = l->config.enterprise &&
+                   (strcmp(why, "wrong password") == 0 ||
+                    strcmp(why, "login refused") == 0 ||
+                    strcmp(why, "server certificate not trusted") == 0 ||
+                    strcmp(why, "the server does not know the password") == 0);
 
     /* A fresh connection that does not hold, or gets no address, with HT may
      * be HT's fault: the next try goes without. */
@@ -334,10 +349,15 @@ static void LinkFail(LINK *l, const char *why)
     l->away = FALSE;
     l->shared = FALSE;
     l->keys = FALSE;
+    l->logging_in = FALSE;
+    PeapEnd(&l->peap);
     l->failures = was_online ? 0 : l->failures + 1;
     l->reconnects++;
     LinkEnter(l, LINK_IDLE);
-    l->retry_at = l->now + (l->failures >= 3 ? 10000 : 1000);
+    if (refused) {
+        l->failures = 3;
+    }
+    l->retry_at = l->now + (refused ? 600000 : l->failures >= 3 ? 10000 : 1000);
     if (was_online) {
         LinkSay(l, LINK_SAYS_OFFLINE, why);
     } else {
@@ -383,7 +403,8 @@ static void LinkStop(LINK *l, ULONG64 now)
         l->radio.leave(l->radio.context);
     }
     l->started = FALSE;
-    l->keys = l->away = l->shared = FALSE;
+    l->keys = l->away = l->shared = l->logging_in = FALSE;
+    PeapEnd(&l->peap);
     LinkEnter(l, LINK_IDLE);
 }
 
@@ -409,8 +430,8 @@ static void LinkSetAddress(LINK *l, const UCHAR *own, ULONG64 now)
 static BOOL LinkCompatible(const LINK *l, const BSS_INFO *bss)
 {
     if (l->config.secured) {
-        return bss->rsn && bss->psk && bss->ccmp && bss->group_ccmp &&
-               !bss->pmf_required;
+        return bss->rsn && (l->config.enterprise ? bss->eap : bss->psk) &&
+               bss->ccmp && bss->group_ccmp && !bss->pmf_required;
     }
     return !bss->privacy && !bss->rsn && !bss->wpa1;
 }
@@ -482,7 +503,8 @@ static void LinkChoose(LINK *l)
 static void LinkAssociate(LINK *l)
 {
     UCHAR frame[600];
-    const UCHAR *rsn = l->config.secured ? WPA_RSN_IE : NULL;
+    const UCHAR *rsn = !l->config.secured ? NULL
+                       : l->config.enterprise ? WPA_RSN_IE_8021X : WPA_RSN_IE;
     ULONG rsn_length = l->config.secured ? sizeof(WPA_RSN_IE) : 0;
     ULONG n;
 
@@ -589,7 +611,13 @@ static void LinkAssociated(LINK *l)
     if (l->bss.channel == LINK_AWDL_CHANNEL) {
         l->shared = l->radio.share(l->radio.context, TRUE);
     }
-    if (l->config.secured) {
+    if (l->config.enterprise) {
+        memset(&l->wpa, 0, sizeof(l->wpa));
+        PeapStart(&l->peap, &l->config.login, &l->config.trust);
+        l->logging_in = TRUE;
+        l->login_heard = FALSE;
+        LinkEnter(l, LINK_LOGIN);
+    } else if (l->config.secured) {
         LinkEnter(l, LINK_KEYING);
         WpaStart(&l->wpa, l->config.pmk, l->bss.bssid, l->config.own);
     } else {
@@ -600,10 +628,68 @@ static void LinkAssociated(LINK *l)
     }
 }
 
+/* An EAPOL frame around the `length` bytes already at frame + 4. */
+static void LinkSendEapol(LINK *l, UCHAR *frame, UCHAR type, ULONG length)
+{
+    frame[0] = 1;
+    frame[1] = type;
+    frame[2] = (UCHAR)(length >> 8);
+    frame[3] = (UCHAR)length;
+    LinkSendProtected(l, l->bss.bssid, 0x888e, frame, 4 + length,
+                      LINK_SEND_HANDSHAKE, l->keys && !l->plain);
+}
+
+/* An EAP packet: the login, at first and whenever the access point asks for it
+ * again. */
+static void LinkEap(LINK *l, const UCHAR *data, ULONG length)
+{
+    UCHAR frame[4 + PEAP_PACKET];
+    ULONG body, n = 0;
+    int step;
+
+    if (!l->config.enterprise || l->state < LINK_LOGIN || length < 8) {
+        return;
+    }
+    body = (ULONG)((data[2] << 8) | data[3]);
+    if (body < 4 || body > length - 4) {
+        return;
+    }
+    if (!l->logging_in) {
+        if (data[4] != EAP_REQUEST || body < 5 ||
+            data[8] != EAP_TYPE_IDENTITY) {
+            return;
+        }
+        PeapStart(&l->peap, &l->config.login, &l->config.trust);
+        l->logging_in = TRUE;
+    }
+    l->login_heard = TRUE;
+    step = PeapFeed(&l->peap, data + 4, body, frame + 4, &n);
+    if (step == PEAP_SEND && n > 0) {
+        LinkSendEapol(l, frame, 0, n);
+    } else if (step == PEAP_DONE) {
+        /* The first half of the login's key is the pairwise master key. */
+        l->logging_in = FALSE;
+        WpaStart(&l->wpa, l->peap.msk, l->bss.bssid, l->config.own);
+        l->wpa.enterprise = TRUE;
+        if (l->state == LINK_LOGIN) {
+            LinkEnter(l, LINK_KEYING);
+        }
+    } else if (step == PEAP_FAILED) {
+        l->logging_in = FALSE;
+        if (l->state == LINK_LOGIN) {
+            LinkFail(l, l->peap.why);
+        }
+    }
+}
+
 static void LinkEapol(LINK *l, const UCHAR *data, ULONG length)
 {
     WPA_STEP step;
 
+    if (length >= 4 && data[1] == 0) {
+        LinkEap(l, data, length);
+        return;
+    }
     if (!l->config.secured || l->state < LINK_KEYING ||
         !WpaOnEapol(&l->wpa, data, length, &step)) {
         return;
@@ -879,10 +965,12 @@ static void LinkReceive(LINK *l, const UCHAR *f, ULONG length, int dbm,
             return;
         }
         l->last_reason = D11Le16(f + D11_HEADER);
-        LinkFail(l, l->state == LINK_KEYING &&
+        LinkFail(l, l->state == LINK_KEYING && !l->config.enterprise &&
                          (l->last_reason == 2 || l->last_reason == 15 ||
                           l->last_reason == 23)
                      ? "wrong password"
+                 : l->state == LINK_LOGIN && l->last_reason == 23
+                     ? "login refused"
                      : "the access point let go of us");
         return;
     }
@@ -925,7 +1013,7 @@ static void LinkReceive(LINK *l, const UCHAR *f, ULONG length, int dbm,
         UCHAR reply[64];
         ULONG n = 0;
 
-        if (l->state >= LINK_KEYING && !LinkElsewhere(l) &&
+        if (l->state >= LINK_LOGIN && !LinkElsewhere(l) &&
             D11BuildAddbaDecline(reply, &n, f, length, l->bss.bssid,
                                  l->config.own, l->sequence)) {
             l->sequence++;
@@ -936,7 +1024,7 @@ static void LinkReceive(LINK *l, const UCHAR *f, ULONG length, int dbm,
     if (f[0] == D11_BEACON) {
         return;                         /* counted as heard above */
     }
-    if (l->state < LINK_KEYING || length < D11_HEADER + 8 ||
+    if (l->state < LINK_LOGIN || length < D11_HEADER + 8 ||
         (f[0] & 0x0c) != 0x08 || (f[0] & 0x40) != 0 ||
         ((memcmp(f + 4, l->config.own, 6) != 0) && !(f[4] & 1))) {
         return;
@@ -1202,11 +1290,26 @@ static void LinkTick(LINK *l, ULONG64 now)
             LinkAssociate(l);
         }
         break;
+    case LINK_LOGIN:
+        if (now - l->state_since > 30000) {
+            LinkFail(l, l->login_heard ? "the login did not finish"
+                                       : "no login from the access point");
+        } else if (!l->login_heard && now >= l->resend_at && l->tries < 4) {
+            UCHAR start[4];
+
+            l->tries++;
+            l->resend_at = now + 2000;
+            LinkSendEapol(l, start, 1, 0);          /* EAPOL-Start */
+        }
+        break;
     case LINK_KEYING:
         if (now - l->state_since > 8000) {
             /* The access point goes silent after a message 2 it cannot check. */
-            LinkFail(l, l->wpa.have_tptk ? "wrong password"
-                                         : "no key exchange from the access point");
+            LinkFail(l, !l->wpa.have_tptk
+                            ? "no key exchange from the access point"
+                        : l->config.enterprise
+                            ? "the access point did not accept the keys"
+                            : "wrong password");
         }
         break;
     case LINK_ADDRESSING:

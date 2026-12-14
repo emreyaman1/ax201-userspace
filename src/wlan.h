@@ -19,6 +19,10 @@ typedef struct {
     UCHAR mac[6];                   /* the address Windows has on this network */
     BOOL have_mac;
     int channels[8], channel_count; /* every channel the network is heard on */
+    /* A network that takes a user name and password (secured, too): the
+     * profile's <EapHostConfig>, which holds settings and no password. */
+    BOOL enterprise;
+    WCHAR eap_config[6000];
 } WLAN_NETWORK;
 
 /* The channels on which Windows hears this network (its access points). */
@@ -195,6 +199,37 @@ static BOOL WlanKey(HANDLE client, const GUID *interface_id,
     return ok;
 }
 
+/* Copies the profile's login settings; the password is not among them. */
+static BOOL WlanEapConfig(HANDLE client, const GUID *interface_id,
+                          const WCHAR *profile, WLAN_NETWORK *network)
+{
+    static const WCHAR end_tag[] = L"</EapHostConfig>";
+    LPWSTR xml = NULL;
+    DWORD flags = 0, access = 0;
+    BOOL ok = FALSE;
+
+    if (WlanGetProfile(client, interface_id, profile, NULL, &xml, &flags,
+                       &access) == ERROR_SUCCESS &&
+        xml != NULL) {
+        const WCHAR *from = wcsstr(xml, L"<EapHostConfig");
+        const WCHAR *to = from != NULL ? wcsstr(from, end_tag) : NULL;
+
+        if (to != NULL) {
+            size_t length = (size_t)(to - from) + wcslen(end_tag);
+
+            if (length < ARRAYSIZE(network->eap_config)) {
+                memcpy(network->eap_config, from, length * sizeof(WCHAR));
+                network->eap_config[length] = L'\0';
+                ok = TRUE;
+            }
+        }
+    }
+    if (xml != NULL) {
+        WlanFreeMemory(xml);
+    }
+    return ok;
+}
+
 /* The network Windows is on. 1: a network the link can join (filled in);
  * 0: Windows is on none (or there is no card to ask); -1: it is on one the link
  * cannot join, and `why` says which kind. */
@@ -253,11 +288,21 @@ static int WlanCurrent(WLAN_NETWORK *network, const char **why)
                 *why = "key-unreadable";
                 result = -1;
             }
+        } else if (auth == DOT11_AUTH_ALGO_RSNA ||
+                   auth == DOT11_AUTH_ALGO_WPA3 ||
+                   auth == DOT11_AUTH_ALGO_WPA3_ENT) {
+            /* A user name and password; a WPA3 network that also takes WPA2
+             * is joined with WPA2. */
+            if (WlanEapConfig(client, &info->InterfaceGuid,
+                              now->strProfileName, network)) {
+                network->secured = network->enterprise = TRUE;
+                result = 1;
+            } else {
+                *why = "enterprise";
+                result = -1;
+            }
         } else {
-            *why = auth == DOT11_AUTH_ALGO_RSNA ||
-                           auth == DOT11_AUTH_ALGO_WPA3
-                       ? "enterprise"
-                       : "old-security";
+            *why = "old-security";
             result = -1;
         }
         WlanFreeMemory(now);

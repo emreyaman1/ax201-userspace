@@ -7,7 +7,7 @@
  * (an iPhone wants AirDrop), "release" (let the card go back to Windows) and
  * "quit" (also at the end of the input). It reports on standard output in lines
  * that start with @; everything else is the log. Included by fwboot.c after
- * link.h, wlan.h and linkradio.h.
+ * link.h, wlan.h, login.h and linkradio.h.
  */
 #pragma once
 
@@ -18,6 +18,8 @@
 static struct {
     WLAN_NETWORK network;
     BOOL have_network;
+    PEAP_LOGIN login;               /* of a network that asks for one */
+    PEAP_TRUST trust;
     BOOL connected;                 /* the driver is open, the link runs */
     int only_channel;               /* "connect <n>": for tests */
     BOOL quit;
@@ -183,6 +185,19 @@ static void LinkCommandConnect(void)
         printf("@state failed no-network\n");
         return;
     }
+    if (g_mode_link.network.enterprise) {
+        /* Before the card is taken: without a login there is nothing to do. */
+        if (!LoginProfile(g_mode_link.network.eap_config,
+                          &g_mode_link.trust)) {
+            printf("@state failed login-method\n");
+            return;
+        }
+        if (!LoginLoad((const UCHAR *)g_mode_link.network.ssid,
+                       g_mode_link.network.ssid_length, &g_mode_link.login)) {
+            printf("@state failed no-login\n");
+            return;
+        }
+    }
     if (g_dry) {                        /* --link-test: no card to open */
         g_mode_link.connected = TRUE;
         g_mode_link.waiting_awdl = TRUE;
@@ -240,6 +255,11 @@ static void LinkStartNow(void)
     config.ssid_length = g_mode_link.network.ssid_length;
     config.secured = g_mode_link.network.secured;
     memcpy(config.pmk, g_mode_link.network.pmk, WPA_PMK_BYTES);
+    config.enterprise = g_mode_link.network.enterprise;
+    if (config.enterprise) {
+        config.login = g_mode_link.login;
+        config.trust = g_mode_link.trust;
+    }
     config.hint_channel = g_mode_link.network.channel;
     config.extra_count = g_mode_link.network.channel_count;
     memcpy(config.extra_channels, g_mode_link.network.channels,
@@ -557,6 +577,8 @@ static int LinkMode(const FW_IMAGE *fw, BOOT *boot, const char *wintun)
     LinkRelease();
     timeEndPeriod(1);
     SecureZeroMemory(&g_mode_link.network, sizeof(g_mode_link.network));
+    SecureZeroMemory(&g_mode_link.login, sizeof(g_mode_link.login));
+    SecureZeroMemory(&g_ln.link.config.login, sizeof(g_ln.link.config.login));
     if (g_pipe != INVALID_HANDLE_VALUE) {
         CloseHandle(g_pipe);
         g_pipe = INVALID_HANDLE_VALUE;

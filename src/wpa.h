@@ -2,8 +2,9 @@
  * WPA2-Personal (IEEE 802.11i) as a station sees it: the key derivations, the
  * EAPOL-Key messages and the 4-way and group handshakes. Pure functions apart
  * from Windows' CNG library (bcrypt.lib), so test\wpa_test.c can check them on
- * any machine. Only AES-CCMP with a pre-shared key is handled; the access point
- * is asked for nothing else.
+ * any machine. Only AES-CCMP is handled, with a pre-shared key or with the key
+ * of a user-name-and-password login (peap.h); the access point is asked for
+ * nothing else.
  *
  * Nothing here prints a name, a key or a passphrase.
  */
@@ -48,6 +49,15 @@ static const UCHAR WPA_RSN_IE[22] = {
     0x01, 0x00, 0x00, 0x0f, 0xac, 0x04,         /* pairwise: CCMP */
     0x01, 0x00, 0x00, 0x0f, 0xac, 0x02,         /* key management: PSK */
     0x00, 0x00                                  /* capabilities */
+};
+
+/* The same for a network with a user name and password (802.1X). */
+static const UCHAR WPA_RSN_IE_8021X[22] = {
+    0x30, 0x14, 0x01, 0x00,
+    0x00, 0x0f, 0xac, 0x04,
+    0x01, 0x00, 0x00, 0x0f, 0xac, 0x04,
+    0x01, 0x00, 0x00, 0x0f, 0xac, 0x01,         /* key management: 802.1X */
+    0x00, 0x00
 };
 
 static BOOL WpaRandom(UCHAR *out, ULONG length)
@@ -353,6 +363,7 @@ typedef struct {
     int gtk_id;
     BOOL have_gtk;
     BOOL fixed_snonce;                  /* tests: keep snonce as it is */
+    BOOL enterprise;                    /* the pmk came from a login */
     ULONG bad_mic;                      /* a wrong passphrase shows here */
 } WPA_SUPPLICANT;
 
@@ -482,7 +493,8 @@ static BOOL WpaOnEapol(WPA_SUPPLICANT *s, const UCHAR *packet, ULONG length,
         step->reply_length = EapolBuildKey(
             step->reply, key.version,
             WPA_KEY_VERSION_AES | WPA_KEY_PAIRWISE | WPA_KEY_MIC, key.replay,
-            s->snonce, WPA_RSN_IE, sizeof(WPA_RSN_IE), WPA_KCK(s->tptk));
+            s->snonce, s->enterprise ? WPA_RSN_IE_8021X : WPA_RSN_IE,
+            sizeof(WPA_RSN_IE), WPA_KCK(s->tptk));
         return step->reply_length != 0;
     }
 

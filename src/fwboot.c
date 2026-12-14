@@ -1077,6 +1077,7 @@ static void PrintState(const char *when, const BOOT *boot)
 #include "together.h"
 #include "link.h"
 #include "wlan.h"
+#include "login.h"
 #include "linkradio.h"
 
 /* Waits up to attempts * 250 ms for the driver's interface to appear. */
