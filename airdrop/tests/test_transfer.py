@@ -250,6 +250,11 @@ class StoreTest(unittest.TestCase):
         self.store(gzip.compress(archive(portable_member('./tool.exe', b'MZ'))))
         self.assertIn(b'ZoneId=3', self.read('tool.exe:Zone.Identifier'))
 
+    def test_text_is_stored_as_it_came(self):
+        name = transfer.store_text('merhaba d\u00fcnya', self.dest)
+        with open(os.path.join(self.dest, name), encoding='utf-8') as f:
+            self.assertEqual((name, f.read()), ('text.txt', 'merhaba d\u00fcnya'))
+
     def test_links_are_stored_inert(self):
         name = transfer.store_link('https://example.org/some/page', self.dest)
         self.assertEqual(name, 'example.org-page.url')

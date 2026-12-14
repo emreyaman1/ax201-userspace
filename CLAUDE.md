@@ -58,6 +58,11 @@ programımızla sürüp iPhone ile AirDrop yapmak; hedef: Wi-Fi kopmadan. Ayrın
   açılmıştı. Açılışta `wifi.log`: kart kilidi (`Global\axdrop-wifi-card`)
   "access denied" (zararsız, düzeltilmedi). İkinci ödünç almada telefon hiç
   bağlanmadı (nedeni bilinmiyor); AirDrop pencereden kapatıldı.
+* Yazı ve bağlantı (14 Aralık): gelen her şey yazıysa (.txt) ya da bağlantıysa
+  (.url) panoya kendiliğinden kopyalanıyor (`TableModel.Copy`,
+  `Words.TextToPaste`); dosya da İndirilenler'de kalıyor. `--check` 236/236,
+  `airdrop/tests` 86/86. iPhone'un düz yazıyı hangi biçimde gönderdiği gerçek
+  telefonla henüz görülmedi (`engine.log` "ask from" satırı gösterir).
 * Yurt ağında dış adrese ping güvenilir ölçü değil (bir kez 15/15 cevapsızken
   web çalışıyordu).
 

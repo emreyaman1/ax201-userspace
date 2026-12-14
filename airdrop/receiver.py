@@ -51,6 +51,15 @@ LINGER_RESET = struct.pack('HH', 1, 0)
 MEDIA_CAPABILITIES = json.dumps({'Version': 1}).encode()
 
 
+# Another kind of address (a file, a phone number) is not text to keep.
+ADDRESS = re.compile(r'[A-Za-z][A-Za-z0-9+.-]+:\S*')
+
+
+def only_items(ask):
+    """An Ask that carries all it sends in Items: no upload follows it."""
+    return bool(ask.get('Items')) and not ask.get('Files')
+
+
 class HandshakeFailed(Exception):
     """A TLS handshake that was already logged; usually a sender leaving."""
 
@@ -248,18 +257,24 @@ class Handler(BaseHTTPRequestHandler):
         if self.accepted is None:
             self.reject(DECLINED_STATUS, 'declined here')
             return
-        # A link transfer has no /Upload: the URL is in Items, so accepting
+        # A link or a piece of text has no /Upload: it is in Items, so accepting
         # the Ask is the transfer. It is stored and never opened.
-        if 'links' in kinds:
-            links = []
+        if 'links' in kinds or only_items(ask):
+            names, texts = [], []
             for item in items:
-                if not transfer.is_web_link(item):
-                    logging.warning('ask: ignoring non-web item %.80r', item)
-                    continue
-                stored = transfer.store_link(item, self.server.settings.dest)
-                logging.info('link stored as %s', stored)
-                links.append(stored)
-            watcher.stored(self.accepted, links)
+                if transfer.is_web_link(item):
+                    stored = transfer.store_link(item, self.server.settings.dest)
+                    logging.info('link stored as %s', stored)
+                    names.append(stored)
+                elif (only_items(ask) and isinstance(item, str) and item.strip()
+                      and not ADDRESS.fullmatch(item)):
+                    texts.append(item)
+                else:
+                    logging.warning('ask: ignoring an item that is neither a link nor text')
+            if texts:
+                names.append(transfer.store_text('\n'.join(texts), self.server.settings.dest))
+                logging.info('text stored as %s', names[-1])
+            watcher.stored(self.accepted, names)
         self.answer(self.identity_plist())
 
     def receive_archive(self, raw, budget, plan, deadline, tid, on_progress):

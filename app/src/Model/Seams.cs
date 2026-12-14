@@ -72,6 +72,8 @@ public interface IDesk
     IReadOnlyList<string> PickFiles();
     string? PickFolder(string from);
     IReadOnlyList<string> ClipboardFiles();
+    /// <summary>Puts text on the clipboard; false where Windows would not take it.</summary>
+    bool Copy(string text);
     void Open(string path);
     void Reveal(string path);
     /// <summary>Windows starts the app, in the notification area, when this person signs in.</summary>

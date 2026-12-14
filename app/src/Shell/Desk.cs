@@ -125,6 +125,20 @@ public sealed class Desk(Dispatcher dispatcher) : IDesk
         }
     }
 
+    public bool Copy(string text)
+    {
+        try
+        {
+            // Kept after the app ends; Windows tries again while another program holds the clipboard.
+            Clipboard.SetDataObject(text, true);
+            return true;
+        }
+        catch (COMException)
+        {
+            return false;
+        }
+    }
+
     public void Open(string path)
     {
         try

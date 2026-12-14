@@ -144,7 +144,7 @@ class Incoming(receiver.Watcher):
         self.events.say('answered', id=accepted.key, how=how)
         if how != 'accepted':
             return None
-        if not links:
+        if not links and not receiver.only_items(ask):
             due = threading.Timer(UPLOAD_DUE_SECONDS, self._overdue, [accepted])
             due.daemon = True
             due.start()

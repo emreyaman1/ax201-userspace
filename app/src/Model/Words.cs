@@ -57,6 +57,31 @@ public static class Words
         return ending.Equals(".url", StringComparison.OrdinalIgnoreCase) ? FileKind.Link : FileKind.File;
     }
 
+    private static bool IsText(string name) => name.EndsWith(".txt", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The longest file whose words go on the clipboard.</summary>
+    private const long MostToCopy = 1_000_000;
+
+    /// <summary>What a received file says, when it is words to be pasted: the
+    /// text of a text file, or the address in a link's file. Null otherwise.</summary>
+    public static string? TextToPaste(string path)
+    {
+        var link = path.EndsWith(".url", StringComparison.OrdinalIgnoreCase);
+        if (!link && !IsText(path)) return null;
+        try
+        {
+            if (new FileInfo(path).Length > MostToCopy) return null;
+            var text = link
+                ? File.ReadLines(path).FirstOrDefault(line => line.StartsWith("URL=", StringComparison.Ordinal))?[4..]
+                : File.ReadAllText(path);
+            return string.IsNullOrEmpty(text) ? null : text;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>"a photo", "3 videos", "4 photos and videos", "2 files".</summary>
     public static string Things(IReadOnlyCollection<string> names, int links = 0)
     {
@@ -66,6 +91,7 @@ public static class Words
         var kinds = names.Select(KindOf).Distinct().ToList();
         var (one, many) = kinds switch
         {
+            _ when names.All(IsText) => ("a text", "texts"),
             [FileKind.Photo] => ("a photo", "photos"),
             [FileKind.Video] => ("a video", "videos"),
             _ when kinds.All(kind => kind is FileKind.Photo or FileKind.Video) => ("", "photos and videos"),
@@ -82,6 +108,7 @@ public static class Words
         var kinds = names.Select(KindOf).Distinct().ToList();
         var noun = kinds switch
         {
+            _ when names.All(IsText) => "yazı",
             [FileKind.Photo] => "fotoğraf",
             [FileKind.Video] => "video",
             _ when kinds.All(kind => kind is FileKind.Photo or FileKind.Video) => "fotoğraf ve video",

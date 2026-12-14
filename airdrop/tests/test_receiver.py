@@ -132,6 +132,13 @@ class ReceiverTest(unittest.TestCase):
         self.assertEqual(self.post_plist(self.connect(), '/Ask', ask)[0], 200)
         self.assertEqual(os.listdir(self.temp.name), ['example.org-page.url'])
 
+    def test_text_in_the_ask_is_stored_as_a_file(self):
+        ask = {'Items': ['merhaba d\u00fcnya']}
+        self.assertEqual(self.post_plist(self.connect(), '/Ask', ask)[0], 200)
+        self.assertEqual(os.listdir(self.temp.name), ['text.txt'])
+        with open(os.path.join(self.temp.name, 'text.txt'), encoding='utf-8') as stored:
+            self.assertEqual(stored.read(), 'merhaba d\u00fcnya')
+
     def test_redacting_keeps_the_sender_and_its_folders_out_of_the_log(self):
         self.settings.redact = True
         ask = {'SenderComputerName': 'Ada phone', 'SenderModelName': 'iPhone',

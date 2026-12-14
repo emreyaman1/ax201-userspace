@@ -737,13 +737,22 @@ public sealed class TableModel : Observable
         }
         while (Received.Count > MostReceived) Received.RemoveAt(Received.Count - 1);
         Landed?.Invoke();
-        if (item is not null && landed.Count > 0) Arrived?.Invoke(Arrival(item, landed));
+        var copied = Copy(landed);
+        if (item is not null && landed.Count > 0) Arrived?.Invoke(Arrival(item, landed, copied));
         // Only pictures and videos open by themselves: nothing that could run.
         if (_settings.OpenArrivals && landed.Count > 0 && landed[0].Kind is FileKind.Photo or FileKind.Video)
             _desk.Open(landed[0].Path);
     }
 
-    private ArrivalModel Arrival(IncomingModel from, List<FileItem> files)
+    /// <summary>Text and links are wanted where the cursor is: when that is all
+    /// that came, it goes on the clipboard, ready to be pasted.</summary>
+    private bool Copy(List<FileItem> files)
+    {
+        var texts = files.Select(file => Words.TextToPaste(file.Path)).ToList();
+        return texts.Count > 0 && !texts.Contains(null) && _desk.Copy(string.Join(Environment.NewLine, texts));
+    }
+
+    private ArrivalModel Arrival(IncomingModel from, List<FileItem> files, bool copied)
     {
         var first = files[0];
         var size = Words.Size(files.Sum(file => file.Bytes));
@@ -752,7 +761,8 @@ public sealed class TableModel : Observable
         arrival = new ArrivalModel
         {
             Headline = L.T($"{from.Sender} sent you {from.What}", $"{from.Sender} sana {from.What} gönderdi"),
-            Detail = files.Count == 1 ? $"{first.Name} · {size}" : size,
+            Detail = copied ? L.T("Copied: press Ctrl+V to paste", "Kopyalandı: Ctrl+V ile yapıştır")
+                     : files.Count == 1 ? $"{first.Name} · {size}" : size,
             File = first,
             Single = files.Count == 1,
             Press = new Command(() =>

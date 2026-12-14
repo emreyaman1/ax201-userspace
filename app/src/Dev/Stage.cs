@@ -247,6 +247,12 @@ public sealed class ScriptedDesk(Dispatcher dispatcher) : IDesk
     public IReadOnlyList<string> PickFiles() => Picked;
     public string? PickFolder(string from) => PickedFolder;
     public IReadOnlyList<string> ClipboardFiles() => Picked;
+    public List<string> Copied { get; } = [];
+    public bool Copy(string text)
+    {
+        Copied.Add(text);
+        return true;
+    }
     public void Open(string path) => Opened.Add("open " + path);
     public void Reveal(string path) => Opened.Add("reveal " + path);
     public Task<ImageSource?> Thumbnail(string path) => Thumbnails.Load(path);

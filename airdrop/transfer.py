@@ -638,6 +638,16 @@ def is_web_link(item):
             and not LINK_BREAKING_CHAR.search(item))
 
 
+def store_text(text, dest):
+    """Write text that came inside an Ask into dest as a .txt file and return
+    the stored name."""
+    name, f = open_new(dest, 'text.txt')
+    with f:
+        f.write(text.encode())
+    mark_as_downloaded(os.path.join(dest, name))
+    return name
+
+
 def store_link(url, dest):
     """Write a received URL into dest as an inert .url shortcut and return the
     stored name. The URL is written as a value and never opened here."""

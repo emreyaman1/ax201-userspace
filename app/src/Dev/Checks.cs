@@ -291,6 +291,16 @@ public static class Checks
         Expect(live is { HasVideo: true, Hint: "IMG_1.jpg, a Live Photo" } && world.Desk.Opened.Last() == "open " + Path.Combine(shelf, "IMG_1.MOV"),
                "the photo says it is a Live Photo, and Play the video opens its video (recorded)");
         Expect(model.Received.First(file => file.Name == "note.txt") is { HasVideo: false, Hint: "note.txt" }, "any other file has no video to play");
+        Expect(world.Desk.Copied.Count == 0, "nothing is copied when a picture came with the note");
+
+        Directory.CreateDirectory(shelf);
+        File.WriteAllText(Path.Combine(shelf, "text.txt"), "merhaba dünya");
+        File.WriteAllText(Path.Combine(shelf, "site.url"), "[InternetShortcut]\r\nURL=https://example.org/a?b=1\r\n");
+        world.Engine.Say(new { @event = "stored", id = "r4", folder = shelf, names = new[] { "text.txt" } });
+        Expect(world.Desk.Copied.LastOrDefault() == "merhaba dünya", "text that arrives goes on the clipboard");
+        world.Engine.Say(new { @event = "stored", id = "r5", folder = shelf, names = new[] { "site.url" } });
+        Expect(world.Desk.Copied.LastOrDefault() == "https://example.org/a?b=1", "a link that arrives goes on the clipboard as its address");
+        Expect(Words.Things(["text.txt"]) == "a text", "text is called a text");
 
         Handover(app);
         Quitting();
