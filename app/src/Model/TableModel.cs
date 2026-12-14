@@ -151,6 +151,7 @@ public sealed class TableModel : Observable
             _ when _radio.KeepsWifi => L.T("AirDrop is not on right now", "AirDrop şu an açık değil"),
             _ => _radioHasRun ? L.T("The radio stopped", "Radyo durdu") : L.T("The radio did not start", "Radyo açılamadı"),
         },
+        Across.RadioOff when _radio.Armed => L.T("AirDrop is ready", "AirDrop hazır"),
         _ => _radio.Phase switch
         {
             RadioPhase.Stopping => _radio.KeepsWifi
@@ -166,8 +167,8 @@ public sealed class TableModel : Observable
         Across.EngineDown => _engineDetail,
         Across.RadioStarting => _radio.Phase == RadioPhase.TakingCard
             ? _radio.KeepsWifi
-                ? L.T("The Wi-Fi card is getting ready for AirDrop. The internet pauses for a few seconds.",
-                      "Wi-Fi kartı AirDrop için hazırlanıyor. İnternet birkaç saniye duraklar.")
+                ? L.T("The Wi-Fi card is getting ready for AirDrop. The internet pauses until the transfer ends.",
+                      "Wi-Fi kartı AirDrop için hazırlanıyor. İnternet aktarım bitene kadar duraklar.")
                 : L.T("Taking the Wi-Fi card from Windows. Wi-Fi is off until the radio is turned off.",
                       "Wi-Fi kartı Windows'tan alınıyor. Radyo kapanana kadar Wi-Fi kapalı.")
             : _radio.LastLine.Length > 0
@@ -188,14 +189,19 @@ public sealed class TableModel : Observable
             _ => _radio.LastLine.Length > 0 ? _radio.LastLine
                 : L.T("It left nothing in its log.", "Kayıt dosyasında bir şey yok."),
         },
+        Across.RadioOff when _radio.Armed => (_radio.NetworkLine + " " + L.T(
+            "To receive, choose Share > AirDrop on your iPhone: this PC appears in a few seconds. "
+            + "The internet pauses until the transfer ends.",
+            "Almak için iPhone'da Paylaş > AirDrop'u seç: bu bilgisayar birkaç saniyede görünür. "
+            + "İnternet aktarım bitene kadar duraklar.")).Trim(),
         _ => _radio.Phase switch
         {
             RadioPhase.Stopping => "",
             RadioPhase.GivingBack => L.T("The radio has stopped. The Wi-Fi card is going back to Windows.",
                                          "Radyo durdu. Wi-Fi kartı Windows'a geri dönüyor."),
             _ when _radio.KeepsWifi => L.T(
-                "Turn it on and this PC shows up in AirDrop on iPhones nearby. Your internet connection stays.",
-                "Açınca bu bilgisayar yakındaki iPhone'larda AirDrop'ta görünür. İnternet bağlantın kesilmez."),
+                "Turn it on and this PC shows up when an iPhone nearby opens AirDrop. The internet pauses only during a transfer.",
+                "Açınca, yakındaki bir iPhone AirDrop'u açtığında bu bilgisayar görünür. İnternet yalnız aktarım sırasında duraklar."),
             _ => L.T("Turn it on to see nearby iPhones, iPads and Macs, and to be seen by them. ",
                      "Açınca yakındaki iPhone, iPad ve Mac'leri görürsün, onlar da seni görür. ")
                  + (_radio.SwapsCard ? L.T("It uses the Wi-Fi card, so Wi-Fi is off while the radio is on. ",
@@ -207,6 +213,7 @@ public sealed class TableModel : Observable
     public string PanelActionLabel => Across switch
     {
         Across.EngineDown => L.T("Start it again", "Yeniden başlat"),
+        Across.RadioOff when _radio.Armed => L.T("Send to an iPhone", "iPhone'a gönder"),
         Across.RadioOff => _radio.Phase is RadioPhase.Stopping or RadioPhase.GivingBack ? ""
             : _radio.KeepsWifi ? L.T("Turn AirDrop on", "AirDrop'u aç") : L.T("Turn on the radio", "Radyoyu aç"),
         Across.RadioProblem => _radio.Phase switch
@@ -228,6 +235,7 @@ public sealed class TableModel : Observable
     {
         if (Across == Across.EngineDown) StartTheEngine();
         else if (_radio.Phase == RadioPhase.WifiLeftOff) _radio.GiveWifiBack();
+        else if (_radio.Armed) _radio.Reach();
         else RadioOn = true;
     }
 
@@ -436,7 +444,16 @@ public sealed class TableModel : Observable
                 OnEngineStopped(Text(said, "reason"), Text(said, "detail"));
                 return;
         }
+        ReportTransfers(Text(said, "event"));
         Refresh();
+    }
+
+    /// <summary>The link service keeps the borrowed card while something is asked or moving.</summary>
+    private void ReportTransfers(string happened)
+    {
+        var sending = Peers.Any(peer => peer.IsBusy);
+        _radio.Transfers(sending || Incoming.Any(item => item.State != IncomingState.Lost),
+                         happened == "stored" || (happened == "send" && !sending));
     }
 
     private void AdoptSettings(JsonElement said)
@@ -778,6 +795,7 @@ public sealed class TableModel : Observable
                 {
                     RadioPhase.GivingBack => L.T("Giving Wi-Fi back", "Wi-Fi geri veriliyor"),
                     RadioPhase.WifiLeftOff => L.T("Wi-Fi is still off", "Wi-Fi hâlâ kapalı"),
+                    _ when _radio.Armed => L.T("Ready: open AirDrop on your iPhone", "Hazır: iPhone'da AirDrop'u aç"),
                     _ => Presence,
                 });
             var text = "axdrop\n" + string.Join("\n", lines);

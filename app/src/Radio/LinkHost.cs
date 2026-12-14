@@ -132,8 +132,15 @@ public sealed class LineProgram : ILineProgram, IDisposable
 }
 
 /// <summary>The installed copy's three programs, ended with the service however it ends.</summary>
-public sealed class LinkPrograms(string root, string logs, Action<IntPtr> adopt) : IPrograms
+public sealed class LinkPrograms(string root, string logs, Action<IntPtr> adopt) : IPrograms, IBorrowPrograms
 {
+    /// <summary>Seconds the radio program holds its memory waiting for the card: weeks.</summary>
+    private const string HoldFor = "2000000";
+
+    public ILineProgram StartRadio() => LineProgram.Start(
+        LinkProgram(root), [RadioSupervisor.Firmware(root), "--service", RadioSupervisor.Channel, HoldFor],
+        Path.Combine(logs, "radio.log"), takesInput: false, adopt);
+
     public static string LinkProgram(string root) => Path.Combine(root, "radio", "fwboot.exe");
     public static string WatcherProgram(string root) => Path.Combine(root, "radio", "blewatch.exe");
 
@@ -188,8 +195,9 @@ public static class LinkHost
         WifiCard.GiveBackNow(card, logs);
         var programs = new LinkPrograms(root, logs, handle => RadioSupervisor.AssignToJob(job, handle));
         var wanted = LinkWanted.DefaultPath;
-        var service = new LinkService(programs, card, WifiCard.PackageInf(root), () => LinkWanted.Read(wanted),
-                                      status => status.Write(StatusPath), Log);
+        BorrowService Make() => new(programs, card, WifiCard.PackageInf(root), () => LinkWanted.Read(wanted),
+                                    status => status.Write(StatusPath), Log);
+        var service = Make();
         Log("the service started");
         try
         {
@@ -204,8 +212,7 @@ public static class LinkHost
                     // Whatever broke, Wi-Fi comes back and the service carries on.
                     Log($"{error.GetType().Name}: {error.Message}");
                     service.Close();
-                    service = new LinkService(programs, card, WifiCard.PackageInf(root), () => LinkWanted.Read(wanted),
-                                              status => status.Write(StatusPath), Log);
+                    service = Make();
                     Thread.Sleep(TimeSpan.FromSeconds(30));
                 }
             }

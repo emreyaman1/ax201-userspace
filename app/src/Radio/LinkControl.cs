@@ -13,6 +13,9 @@ public static class LinkControlLines
                                        "İnternet açık · AirDrop sırasında da sürer");
     public static string Split => L.T("Internet on · a transfer pauses it briefly",
                                       "İnternet açık · aktarırken kısa bir bekleme olur");
+    public static string Borrowed => L.T("The internet is paused until the transfer ends",
+                                         "Aktarım bitene kadar internet duraklatıldı");
+    public static string Returning => L.T("Bringing the internet back…", "İnternet geri getiriliyor…");
     public static string Reconnecting => L.T("Reconnecting to Wi-Fi…", "Wi-Fi'a yeniden bağlanılıyor…");
 }
 
@@ -28,7 +31,7 @@ public sealed class LinkControl : IRadio
     private readonly Action _startService;
     private readonly Func<DateTime> _now;
     private readonly DispatcherTimer? _watch;
-    private DateTime _askedAt, _startedService;
+    private DateTime _askedAt, _startedService, _saidAlive;
     private LinkWanted _wanted;
     private Process? _giver;
 
@@ -40,7 +43,8 @@ public sealed class LinkControl : IRadio
         _wantedPath = wantedPath ?? LinkWanted.DefaultPath;
         _startService = startService ?? StartTask;
         _now = now ?? (() => DateTime.UtcNow);
-        _wanted = LinkWanted.Read(_wantedPath);
+        // Nothing of an earlier run is under way any more.
+        _wanted = LinkWanted.Read(_wantedPath) with { Busy = false };
         _askedAt = _now();
         if (dispatcher is not null)
             _watch = new DispatcherTimer(TimeSpan.FromMilliseconds(500), DispatcherPriority.Background,
@@ -57,16 +61,25 @@ public sealed class LinkControl : IRadio
     public bool SwapsCard => true;
     public bool KeepsWifi => true;
     public bool Wanted => _wanted.On;
+    public bool Armed { get; private set; }
     public event Action? Changed;
 
     public void Start()
     {
         // "Try again" while it is already wanted: the service is told to try now.
         var retry = _wanted.On ? _wanted.Retry + 1 : _wanted.Retry;
-        Want(new LinkWanted(true, retry));
+        Want(_wanted with { On = true, Retry = retry });
     }
 
-    public void Stop() => Want(new LinkWanted(false, _wanted.Retry));
+    public void Stop() => Want(_wanted with { On = false });
+
+    public void Transfers(bool busy, bool finished)
+    {
+        if (busy == _wanted.Busy && !finished) return;
+        Want(_wanted with { Busy = busy, Done = _wanted.Done + (finished ? 1 : 0) });
+    }
+
+    public void Reach() => Want(_wanted with { Send = _wanted.Send + 1 });
 
     public void Retire()
     {
@@ -97,11 +110,11 @@ public sealed class LinkControl : IRadio
 
     private void Want(LinkWanted wanted)
     {
-        _wanted = wanted;
-        _askedAt = _now();
+        if (wanted.On != _wanted.On || wanted.Retry != _wanted.Retry) _askedAt = _now();
+        _wanted = wanted with { Alive = _saidAlive = _now() };
         try
         {
-            wanted.Write(_wantedPath);
+            _wanted.Write(_wantedPath);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
@@ -137,6 +150,20 @@ public sealed class LinkControl : IRadio
         _giver?.Dispose();
         _giver = null;
 
+        // The service borrows the card only while this process is there to receive.
+        if (_wanted.On && _now() - _saidAlive > TimeSpan.FromSeconds(3))
+        {
+            _wanted = _wanted with { Alive = _saidAlive = _now() };
+            try
+            {
+                _wanted.Write(_wantedPath);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                // Read by the service just now: written again in a moment.
+            }
+        }
+
         var status = LinkStatus.Read(_statusPath);
         var now = _now();
         var alive = status is not null && now - status.Beat < Stale;
@@ -146,6 +173,7 @@ public sealed class LinkControl : IRadio
             return;
         }
         NetworkLine = "";
+        Armed = false;
         Warning = status!.Bluetooth == false && !status.Shared
             ? L.T("Bluetooth is off: this PC cannot hear an iPhone open AirDrop. Turn Bluetooth on in Windows.",
                   "Bluetooth kapalı: iPhone'da AirDrop açıldığını bilgisayar duyamaz. Windows'tan Bluetooth'u açın.")
@@ -163,6 +191,14 @@ public sealed class LinkControl : IRadio
             case LinkStates.Taking:
                 Become(RadioPhase.TakingCard, "");
                 break;
+            case LinkStates.Armed:
+                Armed = _wanted.On;
+                Become(RadioPhase.Off, "");
+                break;
+            case LinkStates.Ready:
+                NetworkLine = LinkControlLines.Borrowed;
+                Become(RadioPhase.Running, "");
+                break;
             case LinkStates.Connecting:
                 Become(RadioPhase.Starting, L.T("Joining your Wi-Fi network. The internet pauses for a few seconds.",
                                                 "Wi-Fi ağına bağlanılıyor. İnternet birkaç saniye duraklar."));
@@ -176,6 +212,7 @@ public sealed class LinkControl : IRadio
                 Become(RadioPhase.Running, "");
                 break;
             case LinkStates.Releasing:
+                NetworkLine = LinkControlLines.Returning;
                 Become(_wanted.On ? RadioPhase.Starting : RadioPhase.GivingBack, "");
                 break;
             case LinkStates.WifiLeftOff:
@@ -191,6 +228,7 @@ public sealed class LinkControl : IRadio
     private void Dead_(LinkStatus? status, DateTime now)
     {
         NetworkLine = Warning = "";
+        Armed = false;
         if (Holds())
         {
             Become(RadioPhase.WifiLeftOff, L.T("Wi-Fi was left off when AirDrop last stopped.",
@@ -273,11 +311,11 @@ public sealed class LinkControl : IRadio
 
     private void Become(RadioPhase phase, string line)
     {
-        var changed = Phase != phase || LastLine != line || _shown != (NetworkLine, Warning);
+        var changed = Phase != phase || LastLine != line || _shown != (NetworkLine, Warning, Armed);
         (Phase, LastLine) = (phase, line);
-        _shown = (NetworkLine, Warning);
+        _shown = (NetworkLine, Warning, Armed);
         if (changed) Changed?.Invoke();
     }
 
-    private (string, string) _shown = ("", "");
+    private (string, string, bool) _shown = ("", "", false);
 }

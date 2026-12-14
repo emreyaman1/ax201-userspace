@@ -36,6 +36,16 @@ public interface IRadio
     /// <summary>The internet connection stays while the radio is on (the link service): what is
     /// wanted is a switch of its own, apart from how far the radio has got.</summary>
     bool KeepsWifi => false;
+    /// <summary>With KeepsWifi: Windows has the card and the service waits for an iPhone to open AirDrop.</summary>
+    bool Armed => false;
+    /// <summary>With KeepsWifi: whether a transfer is asked about or under way, and whether one just ended.</summary>
+    void Transfers(bool busy, bool finished)
+    {
+    }
+    /// <summary>With Armed: the person wants to send, so the card is needed now.</summary>
+    void Reach()
+    {
+    }
     /// <summary>With KeepsWifi: the person wants AirDrop on.</summary>
     bool Wanted => false;
     /// <summary>With KeepsWifi: what the connection is doing, for under the header.</summary>

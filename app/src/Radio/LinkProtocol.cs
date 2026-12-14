@@ -5,8 +5,11 @@ using System.Text.Json.Serialization;
 namespace Axdrop.Radio;
 
 /// <summary>What the person wants, written by the window and read by the service:
-/// %LOCALAPPDATA%\axdrop\link.json. `Retry` changes when they press "try again".</summary>
-public sealed record LinkWanted(bool On, int Retry = 0)
+/// %LOCALAPPDATA%\axdrop\link.json. `Retry` changes when they press "try again", `Send` when
+/// they want to send a file. `Busy` while a transfer is asked about or under way, `Done` counts
+/// the finished ones, and `Alive` is renewed while the window's process lives.</summary>
+public sealed record LinkWanted(bool On, int Retry = 0, bool Busy = false, int Done = 0, int Send = 0,
+                                DateTime Alive = default)
 {
     public static string Folder => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "axdrop");
@@ -39,6 +42,8 @@ public sealed record LinkWanted(bool On, int Retry = 0)
 public static class LinkStates
 {
     public const string Off = "off";                    // not wanted
+    public const string Armed = "armed";                // Windows has the card; waiting for a phone
+    public const string Ready = "ready";                // the card is borrowed: the phone sees this PC
     public const string Starting = "starting";          // the radio program is getting ready
     public const string Checking = "checking";          // asking what Windows is connected to
     public const string Taking = "taking";              // the card is moving to us
