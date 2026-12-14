@@ -165,8 +165,19 @@ public sealed class ScriptedProgram : ILineProgram
 }
 
 /// <summary>The link's programs, made on paper.</summary>
-public sealed class ScriptedPrograms : IPrograms
+public sealed class ScriptedPrograms : IPrograms, IBorrowPrograms
 {
+    /// <summary>The radio programs of the borrowing service.</summary>
+    public List<ScriptedProgram> Radios { get; } = [];
+
+    public ILineProgram StartRadio()
+    {
+        var radio = new ScriptedProgram();
+        radio.Says("MEMORY_READY");
+        Radios.Add(radio);
+        return radio;
+    }
+
     public List<ScriptedProgram> Links { get; } = [];
     public List<ScriptedProgram> Awdls { get; } = [];
     public List<ScriptedProgram> Watchers { get; } = [];

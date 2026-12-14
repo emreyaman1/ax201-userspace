@@ -22,7 +22,7 @@ public sealed partial class BorrowService
         AfterDone = TimeSpan.FromSeconds(2), PhoneGone = TimeSpan.FromSeconds(20),
         NothingHappens = TimeSpan.FromSeconds(90), Longest = TimeSpan.FromMinutes(10),
         AppSilence = TimeSpan.FromSeconds(20), Cooldown = TimeSpan.FromMinutes(2),
-        ShortRetry = TimeSpan.FromMinutes(1);
+        ShortRetry = TimeSpan.FromMinutes(1), Quiet = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan[] Backoff = [TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(15)];
     /// <summary>An advertisement this strong is a phone at hand; a neighbour's is fainter.</summary>
     public const int NearDbm = -70;
@@ -47,7 +47,7 @@ public sealed partial class BorrowService
     private Step _step = Step.Idle;
     private DateTime _since, _retryAt, _beat, _tick, _closerUntil, _busyAt, _phoneAt;
     private DateTime? _doneAt;
-    private bool _memory, _ready, _taken, _heardPhone, _used, _sending;
+    private bool _memory, _ready, _taken, _heardPhone, _used, _sending, _lingering;
     private string _reason = "";
     private int _failures, _retrySeen, _sendSeen, _doneSeen;
     private long _frames;
@@ -123,7 +123,9 @@ public sealed partial class BorrowService
                     Wait(ShortRetry, "radio-missing");
                 _sending = wanted.Send != _sendSeen;
                 _sendSeen = wanted.Send;
-                if (open && (_heardPhone || _sending)) Take(wanted);
+                // The sheet of the borrowing that just ended is still open on the phone: not a new one.
+                if (_lingering && now - _phoneAt > Quiet) _lingering = false;
+                if (open && ((_heardPhone && !_lingering) || _sending)) Take(wanted);
                 break;
             case Step.Booting when !open:
                 GiveBackNow();
@@ -245,6 +247,7 @@ public sealed partial class BorrowService
         StopAwdl();
         StopRadio();    // it ends by itself once the AWDL daemon has gone
         if (!_used) _closerUntil = _now() + Cooldown;
+        _lingering = true;
         if (GiveBack()) Enter(Step.Idle);
         else
         {

@@ -149,7 +149,7 @@ public sealed class LinkPrograms(string root, string logs, Action<IntPtr> adopt)
         Path.Combine(logs, "radio.log"), takesInput: true, adopt);
 
     public ILineProgram StartAwdl() => LineProgram.Start(
-        RadioSupervisor.AwdlProgram(root), ["-c", RadioSupervisor.Channel], Path.Combine(logs, "awdld.log"),
+        RadioSupervisor.AwdlProgram(root), ["-c", RadioSupervisor.Channel, "-r"], Path.Combine(logs, "awdld.log"),
         takesInput: false, adopt);
 
     public ILineProgram StartWatcher() => LineProgram.Start(
