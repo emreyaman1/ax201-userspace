@@ -54,6 +54,9 @@ if ((Get-FileHash $firmware -Algorithm SHA256).Hash -ne '8F1B9BB98739A402D8414B7
 }
 $card = Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -like "$hardware*" } | Select-Object -First 1
 if (-not $card) { throw 'Intel AX201 karti bulunamadi.' }
+# Intel's driver as it is now, to switch straight back to.
+$intelInf = (Get-PnpDeviceProperty -InstanceId $card.InstanceId -KeyName DEVPKEY_Device_DriverInfPath).Data
+. "$PSScriptRoot\wifi-networks.ps1"
 if (Get-Process axdrop -ErrorAction SilentlyContinue) {
     throw 'AXDrop calisiyor: once bildirim alanindaki simgesinden kapatin (hicbir sey degistirilmedi).'
 }
@@ -393,6 +396,9 @@ function Invoke-Borrow {
     New-SignedDriver
     & $firewall | Out-Null
     if (-not (Test-WindowsNet)) { Write-Host '  UYARI: internet sinamasi su an da cevap vermiyor; kesinti olcumu yaniltici olabilir.' }
+    # The receiver starts now: it begins to listen the moment awdl0 appears.
+    $engine = New-Child $python "-u `"$PSScriptRoot\airdrop\engine.py`" --name AX201-Test --take-all --outdir `"$received`"" 'airdrop'
+    $script:engine = $engine
     $script:watcher = New-Child "$out\blewatch.exe" '' 'ble'
     Write-Host ''
     Write-Host '*************************************************************'
@@ -424,9 +430,8 @@ function Invoke-Borrow {
     & $devcon update "$signed\axprobe.inf" $hardware | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "devcon basarisiz: $LASTEXITCODE" }
     if (-not (Wait-Line $script:radio '^RADIO_READY' 60)) { throw 'Kart hazir olmadi.' }
+    Write-Host ('  kart surucumuzde: {0:N1} sn' -f ((Get-Date) - $script:swapped).TotalSeconds)
     $script:awdl = New-Child $awdld '-c 6 -r -v' 'awdld'
-    $engine = New-Child $python "-u `"$PSScriptRoot\airdrop\engine.py`" --name AX201-Test --take-all --outdir `"$received`"" 'airdrop'
-    $script:engine = $engine
     if (-not (Wait-Line $engine '"event": "receiving", "on": true' 40)) { throw 'AirDrop alicisi hazir olamadi.' }
     $ready = Get-Date
     $script:result['bilgisayar-gorundu'] = $true
@@ -451,9 +456,39 @@ function Invoke-Borrow {
         $script:result['fotograf'] = $true
         Write-Host '  fotograf geldi'
         if ($start) { Write-Host ('  aktarim suresi: {0:N1} sn' -f ($done - $start).TotalSeconds) }
-        Start-Sleep -Seconds 2    # the phone is still being answered
+        Start-Sleep -Milliseconds 500    # the phone is still being answered
     } else {
         Write-Host '  fotograf GELMEDI (sure doldu)'
+    }
+    Restore-Card
+}
+
+# -Borrow: the card back to Windows first, straight to Intel's driver; the
+# tidying up (restore.ps1) comes after, with the internet already back.
+function Restore-Card {
+    $script:returned = $true
+    $began = Get-Date
+    Stop-Child $script:engine 1
+    if ($script:awdl -and -not $script:awdl.P.HasExited) { $script:awdl.P.Kill() }
+    if ($script:radio -and -not $script:radio.P.WaitForExit(3000)) { $script:radio.P.Kill() }
+    & $devcon update "$env:SystemRoot\INF\$intelInf" $hardware | Out-Host
+    if ($LASTEXITCODE -ne 0) { Write-Host "  dogrudan geri verilemedi ($LASTEXITCODE): uzun yoldan verilecek"; return }
+    $adapter = $null
+    for ($i = 0; $i -lt 40 -and -not $adapter; $i++) {
+        $adapter = Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.PnPDeviceID -like "$hardware*" }
+        if (-not $adapter) { Start-Sleep -Milliseconds 500 }
+    }
+    Write-Host ('  kart Intel surucusunde: {0:N1} sn' -f ((Get-Date) - $began).TotalSeconds)
+    if ($adapter) { Restore-Networks $adapter.InterfaceGuid }
+    $online = $false
+    $until = (Get-Date).AddSeconds(60)
+    while (-not $online -and (Get-Date) -lt $until) { $online = Test-WindowsNet; if (-not $online) { Start-Sleep -Milliseconds 500 } }
+    $script:result['internet-geri'] = $online
+    if ($online) {
+        Write-Host ('  internet geri: {0:N1} sn (geri verme)' -f ((Get-Date) - $began).TotalSeconds)
+        Write-Host ('  INTERNET KESINTISI: toplam {0:N0} sn' -f ((Get-Date) - $script:swapped).TotalSeconds)
+    } else {
+        Write-Host '  internet 60 sn icinde geri gelmedi (giris sayfasi olabilir)'
     }
 }
 
@@ -461,7 +496,7 @@ function Invoke-Borrow {
 Start-Transcript -Path $log -Force | Out-Null
 $link = $null; $awdl = $null; $watcher = $null
 $result = [ordered]@{ 'baglanti' = $false; 'internet' = $false }
-$radio = $null; $engine = $null; $swapped = $null
+$radio = $null; $engine = $null; $swapped = $null; $returned = $false
 if ($Borrow) { $result = [ordered]@{ 'bilgisayar-gorundu' = $false; 'fotograf' = $false } }
 try {
     New-Item -ItemType Directory -Force $received | Out-Null
@@ -552,13 +587,14 @@ finally {
         Write-Host "  radio programi: $(if ($link.P.HasExited) { 'BITMIS, cikis kodu ' + $link.P.ExitCode } else { 'calisiyor' })"
         Send-Line $link 'release'; [void](Wait-Line $link '^@state released' 20)
     }
-    Stop-Child $watcher 5
+    if ($swapped -and -not $returned) { Restore-Card }    # something failed on the way
+    Stop-Child $watcher 1
     Stop-Child $link 10
     if ($Borrow) {
         # The AWDL daemon first: the radio program ends when its client leaves.
-        Stop-Child $engine 5
+        Stop-Child $engine 1
         if ($awdl -and -not $awdl.P.HasExited) { $awdl.P.Kill() }
-        if ($radio -and -not $radio.P.WaitForExit(10000)) { $radio.P.Kill() }
+        if ($radio -and -not $radio.P.WaitForExit(3000)) { $radio.P.Kill() }
     }
     if ($awdl -and -not $awdl.P.WaitForExit(15000)) { $awdl.P.Kill() }
     Read-Children
@@ -571,14 +607,6 @@ finally {
     }
     Write-Host "Windows Wi-Fi yeniden bagli: $(if ($back) { 'evet' } else { 'HAYIR (restore.ps1 ya da yeniden baslatma)' })"
     $result['wifi-geri'] = $back
-    if ($Borrow -and $swapped) {
-        $online = $false
-        $until = (Get-Date).AddSeconds(90)
-        while (-not $online -and (Get-Date) -lt $until) { $online = Test-WindowsNet; if (-not $online) { Start-Sleep -Milliseconds 500 } }
-        $result['internet-geri'] = $online
-        if ($online) { Write-Host ('  INTERNET KESINTISI: toplam {0:N0} sn' -f ((Get-Date) - $swapped).TotalSeconds) }
-        else { Write-Host '  internet 90 sn icinde geri gelmedi (giris sayfasi olabilir)' }
-    }
     # How the visits went: how often the card came home during them.
     if ($link) { $link.Lines | Where-Object { $_ -match 'eve ugradi|^@visit' } | ForEach-Object { Write-Host "  $_" } }
     foreach ($name in 'radio', 'awdld', 'airdrop', 'ble') {

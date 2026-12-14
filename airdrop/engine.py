@@ -30,7 +30,7 @@ import sender
 import transfer
 
 PROTOCOL = 1
-LINK_POLL_SECONDS = 1
+LINK_POLL_SECONDS = 0.25
 # A receiver that has not been announced for this long has left.
 PEER_SILENCE_SECONDS = 20
 # How often a receiver that gave no name yet is asked again, and how often
