@@ -47,8 +47,12 @@ programımızla sürüp iPhone ile AirDrop yapmak; hedef: Wi-Fi kopmadan. Ayrın
   yokken de 40 bağlantıdan 5'i başarısızdı, yani teklemenin çoğu sinyalden).
   Kayıtlarda kendi hatam: `Wlan.Join` 600 ms'de vazgeçip bekleyen isteği iptal
   ediyordu. Artık erişim noktası duyulana kadar bekleniyor (`Wlan.Hears`) ve
-  istek yinelenmiyor; bu son düzeltme **henüz kurulmadı**. `--check` 232/232.
-  Katıldıktan sonra internetin 5-10 sn daha gelmemesinin nedeni bilinmiyor.
+  istek yinelenmiyor; kuruldu ve bir geçişle denendi: tek istek, hata yok, aynı
+  erişim noktası, 40 bağlantıda 0 hata. Aktarım sonu -> ağa katıldı ~8 sn,
+  internet ~11,7 sn. Kalan süre: sürücü yüklemesi ~3 sn, yeni bağdaştırıcının
+  yayınları taraması ~4 sn, adres sonrası ~3,5 sn. `--check` 232/232.
+  Denenmedi: yeniden başlatmadan sonra kendiliğinden açılma, okul ağlarında
+  geçiş sonrası giriş.
 * Yurt ağında dış adrese ping güvenilir ölçü değil (bir kez 15/15 cevapsızken
   web çalışıyordu).
 
